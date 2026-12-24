@@ -825,7 +825,42 @@ test('invalid Node settings and misplaced preview flags fail before network acce
     await assert.rejects(invalid.preview(), reason);
     await assert.rejects(invalid.publish(), reason);
   }
+  await assert.rejects(new GithubPages({ ...config, diff: true }).publish(), /preview/);
   await assert.rejects(pages.publish({ dryRun: true }), /preview/);
   await assert.rejects(new GithubPages({ ...config, dryRun: true }).publish(), /preview/);
   assert.deepEqual(requests, []);
+});
+
+test('optional diff includes mode changes and omits matching or preserved paths', async (t) => {
+  const tree = [
+    entry('index.html', 'home', '100755'),
+    entry('keep', 'same'),
+    entry('CNAME', 'site.example'),
+  ];
+  const { pages, requests, config } = await setup(t, publishReplies(0, tree));
+  writeFileSync(join(config.src, 'keep'), 'same');
+  const result = await pages.preview({ diff: true });
+  assert.deepEqual(result.diff, { added: [], changed: ['index.html'], deleted: [] });
+  assert.deepEqual(sequence(requests), reads);
+});
+
+test('first publish diff returns all paths, no-op returns empty groups', async (t) => {
+  const first = await setup(t, initialReplies());
+  assert.deepEqual((await first.pages.preview({ diff: true })).diff, {
+    added: ['index.html'],
+    changed: [],
+    deleted: [],
+  });
+  assert.deepEqual(sequence(first.requests), [
+    'GET repo',
+    'GET ref/heads/gh-pages',
+    'GET ref/heads/main',
+  ]);
+  const same = await setup(t, publishReplies(0, [entry('index.html', 'home')]));
+  assert.deepEqual((await same.pages.preview({ diff: true })).diff, {
+    added: [],
+    changed: [],
+    deleted: [],
+  });
+  assert.deepEqual(sequence(same.requests), reads);
 });

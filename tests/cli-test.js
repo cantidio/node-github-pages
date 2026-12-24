@@ -63,6 +63,8 @@ test('help and version exit zero, missing credentials report an error on stderr 
 });
 
 for (const [label, args, src = './dist'] of [
+  ['misplaced diff', ['--', '--diff']],
+  ['repeated diff', ['--diff', '--diff']],
   ['repeated --dry-run', ['--dry-run', '--dry-run']],
   ['malformed author', ['--commit-author', 'invalid']],
   ['malformed preview', ['--dry-run=false']],
@@ -405,4 +407,52 @@ test('padded mapping sources fail during argument parsing', async (t) => {
   assert.equal(result.code, 1);
   assert.match(result.stderr, /without padding/);
   assert.equal(result.stdout, '');
+});
+
+for (const flags of [['--diff'], ['--dry-run', '--diff', '--json']]) {
+  test(`${flags.join(' ')} shows only affected remote paths using the usual four reads`, async (t) => {
+    const tree = ['docs/index.html', 'docs/z', 'docs/a', 'CNAME'].map((path) => ({
+      path,
+      type: 'blob',
+      mode: '100644',
+      sha: blobId('old'),
+    }));
+    const { host, requests } = await github(t, publishReplies(1, tree));
+    const result = await run(
+      t,
+      ['-r', 'owner/site', ...host, '--map', 'dist=docs', '--map', 'dist=api', ...flags],
+      { GH_TOKEN: 'fixture-token' }
+    );
+    assert.equal(result.code, 0, result.stderr);
+    if (flags.includes('--json')) {
+      const preview = JSON.parse(result.stdout);
+      assert.equal(preview.status, 'preview');
+      assert.deepEqual(preview.diff, {
+        added: ['api/index.html'],
+        changed: ['docs/index.html'],
+        deleted: ['docs/a', 'docs/z'],
+      });
+    } else {
+      assert.match(result.stdout, /Read-only preview/);
+      assert.match(
+        result.stdout,
+        /\+ api\/index.html\n~ docs\/index.html\n- docs\/a\n- docs\/z\n1 added, 1 changed, 2 deleted, 0 unchanged, 1 skipped/
+      );
+    }
+    assert.doesNotMatch(result.stdout, /CNAME|fixture-token|hello/);
+    assert.equal(requests.length, 4);
+    assert.ok(requests.every((r) => r.method === 'GET'));
+  });
+}
+
+test('diff escapes terminal controls and line breaks in remote names', async (t) => {
+  const tree = [
+    { path: 'docs/a\n\u001b[31m\u202eb', type: 'blob', mode: '100644', sha: blobId('x') },
+  ];
+  const { host } = await github(t, publishReplies(1, tree));
+  const result = await run(t, ['dist', '-r', 'owner/site', ...host, '--dest', 'docs', '--diff'], {
+    GH_TOKEN: 'fixture-token',
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.ok(result.stdout.includes('- docs/a\\n\\u001b[31m\\u{202e}b'));
 });

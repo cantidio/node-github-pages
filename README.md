@@ -20,7 +20,7 @@ branch update does not verify a live Pages site.
 ## Local publishing with v3
 
 > **The npm release 3.0.2 ignores unknown flags.** Never use `--dry-run`,
-> `--dest` or `--map` with that release. It can immediately replace the
+> `--diff`, `--dest` or `--map` with that release. It can immediately replace the
 > entire branch.
 
 Install the tool outside the site directory and set `GH_TOKEN` through your
@@ -82,6 +82,29 @@ repository option can no longer select the repository in package.json.
 The v4 preview reads GitHub using GET requests and runs the publishing
 checks, including the deletion limit. It stops before uploading any blobs.
 A missing branch produces a creation plan. No branch or settings change.
+
+**`--diff` implies `--dry-run`.** Use it to list affected paths before the
+summary. It uses the same GitHub reads as the summary and never downloads
+file contents. Remove both preview flags when you want to publish.
+
+```sh
+node build/bin/github-pages.js ./dist --repo owner/site --dest docs --diff
+```
+
+```diff
++ docs/assets/logo.svg
+~ docs/index.html
+- docs/old.css
+```
+
+Paths are relative to the branch root and sorted within each group.
+A mode-only change also appears under `~`. Unchanged and skipped paths
+appear only in the counts. Terminal output escapes control characters.
+
+Use `--diff --json` or `await pages.preview({ diff: true })` to include
+a `diff` object with `added`, `changed` and `deleted` arrays of path strings.
+An unchanged preview returns three empty arrays. Ordinary previews omit
+`diff`. Treat filenames as visible in CI logs when enabling this option.
 
 Use `--json` for one result on stdout. For example, a first preview of
 one file under `docs` could produce this result.
@@ -276,7 +299,7 @@ return promises of `GithubPages.Result` and `GithubPages.Preview`
 respectively, with the same fields as the CLI JSON results. The original
 `ref` and `object.sha` remain available on publish results.
 
-Call both methods without arguments. A misplaced `dryRun` setting or
+Pass `diff` only to `preview()`. A misplaced `dryRun` or `diff` setting or
 an argument to `publish()` is rejected to prevent accidental writes.
 Malformed explicit authors are rejected. Use `Name <user@example.org>`.
 The optional second constructor argument accepts a synchronous callback

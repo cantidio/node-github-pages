@@ -32,3 +32,6 @@ const preview: () => Promise<GithubPages.Preview> = pages.preview.bind(pages);
 // @ts-expect-error preview never returns a newly written commit
 const _write: () => Promise<GithubPages.Result> = preview;
 new GithubPages(mapped, (stage: GithubPages.Stage) => String(stage));
+
+export const inspect = async (): Promise<GithubPages.Diff> =>
+  (await pages.preview({ diff: true })).diff;

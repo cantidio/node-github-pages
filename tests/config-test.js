@@ -158,6 +158,7 @@ test('malformed author and misplaced preview options cannot silently fall back t
   for (const commitAuthor of ['', 'Bot', 'Bot <bad>', 'Bot <a@b> extra', 'Bot\nOther <a@b>'])
     assert.equal(parseConfig({ commitAuthor }), null);
   assert.equal(parseConfig({ dryRun: true }), null);
+  assert.equal(parseConfig({ diff: true }), null);
   assert.deepEqual(parseConfig({ commitAuthor: 'Site Bot <site@example.org>' }).commit.author, {
     name: 'Site Bot',
     email: 'site@example.org',

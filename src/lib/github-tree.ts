@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readSiteFile, SiteError, type SiteFile } from './site-files';
 
+import type GithubPages = require('./github-pages');
+
 import { PathIndex } from './site-plan';
 
 interface Entry {
@@ -40,7 +42,8 @@ type Change = Omit<Entry, 'sha'> & { sha: string | null };
 export function planTree(
   files: HashedFile[],
   site: { manages(path: string): boolean; maxDelete: number },
-  prior?: { base: string; remote: GitTree }
+  prior?: { base: string; remote: GitTree },
+  diff?: GithubPages.Diff
 ) {
   const remote = prior?.remote;
   if (
@@ -90,8 +93,9 @@ export function planTree(
       counts.unchanged++;
       continue;
     }
-    if (before) counts.changed++;
-    else counts.added++;
+    const kind = before ? 'changed' : 'added';
+    counts[kind]++;
+    diff?.[kind].push(path);
     tree.push({ path, type: 'blob', mode, sha });
     if (!known.has(sha)) uploads.set(sha, file);
   }
@@ -103,6 +107,7 @@ export function planTree(
       continue;
     }
     counts.deleted++;
+    diff?.deleted.push(path);
     tree.push({ path, type, mode, sha: null });
   }
   if (counts.deleted > site.maxDelete)

@@ -52,7 +52,14 @@ declare namespace GithubPages {
     liveVerified: false;
   }
 
+  interface Diff {
+    added: string[];
+    changed: string[];
+    deleted: string[];
+  }
+
   interface Preview extends Summary {
+    diff?: Diff;
     status: 'preview';
     action: 'create' | 'update' | 'unchanged';
     baseSha: string | null;
@@ -137,7 +144,7 @@ class GithubPages {
     private readonly progress?: (stage: GithubPages.Stage) => void
   ) {}
 
-  private async compare() {
+  private async compare(diff?: GithubPages.Diff) {
     const api = new GitHubApi(this.config);
     const { user, repo } = this.config.remote;
     const commit = this.config.commit;
@@ -159,7 +166,7 @@ class GithubPages {
     const files = await hashSite(site.files);
     this.progress?.('compare');
     const previous = await readBranch(api);
-    const plan = planTree(files, site, previous);
+    const plan = planTree(files, site, previous, diff);
     await site.verify();
     const summary: GithubPages.Summary = {
       repository: `${user}/${repo}`,
@@ -171,10 +178,19 @@ class GithubPages {
     return { api, site, previous, plan, summary, message, author: identity };
   }
 
-  async preview(): Promise<GithubPages.Preview> {
-    const { previous, plan, summary } = await this.compare();
+  preview(options: { diff: true }): Promise<GithubPages.Preview & { diff: GithubPages.Diff }>;
+  preview(options?: { diff?: boolean }): Promise<GithubPages.Preview>;
+  async preview(options: { diff?: boolean } = {}): Promise<GithubPages.Preview> {
+    const diff: GithubPages.Diff | undefined = options.diff
+      ? { added: [], changed: [], deleted: [] }
+      : undefined;
+    const { previous, plan, summary } = await this.compare(diff);
+    if (diff) {
+      for (const paths of Object.values(diff)) paths.sort();
+    }
     return {
       ...summary,
+      ...(diff && { diff }),
       status: 'preview',
       action: !previous ? 'create' : plan.tree.length ? 'update' : 'unchanged',
       baseSha: previous?.head.object.sha ?? null,
@@ -182,7 +198,7 @@ class GithubPages {
   }
 
   async publish(...args: []): Promise<GithubPages.Result> {
-    if (args.length || (this.config && 'dryRun' in this.config))
+    if (args.length || (this.config && ('dryRun' in this.config || 'diff' in this.config)))
       throw new GitHubError(
         'Call preview() for a read-only comparison or publish() without arguments.'
       );

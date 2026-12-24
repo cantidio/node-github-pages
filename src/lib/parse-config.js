@@ -90,7 +90,7 @@ module.exports = (flags, src) => {
   const cliCfg = flagsToCfg(flags, src);
   if (flags.repo !== undefined && !cliCfg.remote.user) return null;
   if (flags.commitAuthor !== undefined && !cliCfg.commit.author) return null;
-  if (flags.dryRun !== undefined) return null;
+  if (flags.dryRun !== undefined || flags.diff !== undefined) return null;
   const fileCfg = pkgConf.sync('github-pages');
   // Only the caller may change where credentials are sent.
   const { api = {} } = fileCfg;
@@ -106,6 +106,7 @@ module.exports = (flags, src) => {
   // Never inherit permission to remove root files or raise the limit from a project.
   if (
     fileCfg.dryRun !== undefined ||
+    fileCfg.diff !== undefined ||
     fileCfg.cleanRoot !== undefined ||
     fileCfg.maxDelete !== undefined
   )

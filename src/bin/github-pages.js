@@ -16,6 +16,7 @@ A branch update does not verify a live Pages site.
 Options
   -r, --repo owner/site
       --dry-run               Compare with GitHub using read-only requests
+      --diff                  List added, changed and deleted paths (implies --dry-run)
       --json                  Print one JSON result on success
       --debug                 Print publishing stages to stderr
       --dest directory        Manage a relative subdirectory
@@ -58,6 +59,7 @@ function argumentsForPublish() {
       'api-host': { type: 'string' },
       'api-path': { type: 'string' },
       'api-timeout': { type: 'string' },
+      diff: { type: 'boolean' },
       json: { type: 'boolean' },
       debug: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
@@ -69,7 +71,8 @@ function argumentsForPublish() {
     console.log(values.help ? help : version);
     process.exit(0);
   }
-  if (positionals.includes('--dry-run')) fail('Place --dry-run before the option terminator.');
+  if (positionals.includes('--dry-run') || positionals.includes('--diff'))
+    fail('Place preview flags before the option terminator.');
   if (positionals.length > 1 || positionals[0]?.trim() === '') {
     fail('Specify a single source directory.');
   }
@@ -103,8 +106,8 @@ function argumentsForPublish() {
       fail('Specify a positive integer for --api-timeout.');
     }
   }
-  const { dryRun, json, debug, ...options } = flags;
-  return { flags: options, src: positionals[0], dryRun, json, debug };
+  const { dryRun, diff, json, debug, ...options } = flags;
+  return { flags: options, src: positionals[0], dryRun: dryRun || diff, diff, json, debug };
 }
 
 let input;
@@ -137,6 +140,21 @@ function report(result) {
   const label = preview ? `Read-only preview (GitHub) — ${result.action}` : `Branch ${status}`;
   console.log(`${label} ${repository} ${ref}`);
   console.log(`Destinations ${destinations.map((path) => JSON.stringify(path)).join(', ')}`);
+  if (result.diff) {
+    const markers = { added: '+', changed: '~', deleted: '-' };
+    for (const [kind, marker] of Object.entries(markers)) {
+      for (const path of result.diff[kind]) {
+        // Keep each filename on one terminal line, even for hostile remote paths.
+        const safe = JSON.stringify(path)
+          .slice(1, -1)
+          .replace(
+            /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu,
+            (char) => `\\u{${char.codePointAt(0).toString(16)}}`
+          );
+        console.log(`${marker} ${safe}`);
+      }
+    }
+  }
   console.log(
     Object.entries(counts)
       .map(([name, n]) => `${n} ${name}`)
@@ -150,7 +168,7 @@ function report(result) {
 
 const debug = input.debug ? (stage) => console.error(`[github-pages] ${stage}`) : undefined;
 const pages = new GithubPages(config, debug);
-const operation = input.dryRun ? pages.preview() : pages.publish();
+const operation = input.dryRun ? pages.preview({ diff: input.diff }) : pages.publish();
 operation.then(report).catch((error) => {
   if (error instanceof GitHubError) {
     console.error(error.message);

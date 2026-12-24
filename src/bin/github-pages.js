@@ -3,8 +3,9 @@ const meow = require('meow');
 const parseConfig = require('../lib/parse-config');
 const GithubPages = require('../lib');
 
-const cli = meow({
-  help: `
+const cli = meow(
+  {
+    help: `
   Usage
     $ github-pages [options] [src]
 
@@ -21,17 +22,24 @@ const cli = meow({
         --api-timeout
 
   Examples
-    $ github-pages -r user/repo -t $GH_TOKEN ./data
-      > github-pages commit
-      > github-pages push to user/repo
-` }, {
-  alias: {
-    r: 'repo',
-    t: 'token',
-    m: 'commit-message',
-    a: 'commit-author'
+    $ github-pages -r user/repo ./data
+
+`,
+  },
+  {
+    alias: {
+      r: 'repo',
+      t: 'token',
+      m: 'commit-message',
+      a: 'commit-author',
+    },
   }
-});
+);
+
+if (Object.hasOwn(cli.flags, 'dryRun')) {
+  console.error('Preview is unavailable in this build. No files were published.');
+  process.exit(1);
+}
 
 const config = parseConfig(cli.flags, cli.input[0]);
 
@@ -45,9 +53,12 @@ const ghpages = new GithubPages(config);
 
 console.log('GithubPages:run.');
 console.log(`GithubPages:publish ${config.remote.ref}`);
-ghpages.publish().then((res)=> {
-  console.log('GithubPages:done');
-}).catch((err)=> {
-  console.error('GithubPages:error updating remote ref.');
-  process.exit(1);
-});
+ghpages
+  .publish()
+  .then((res) => {
+    console.log(res.unchanged ? 'GithubPages:unchanged' : 'GithubPages:done');
+  })
+  .catch(() => {
+    console.error('GithubPages:publish failed.');
+    process.exit(1);
+  });

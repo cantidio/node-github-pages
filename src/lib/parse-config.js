@@ -33,17 +33,10 @@ function parseRepo(repoSlug) {
 }
 
 function parseAuthor(author) {
-  const emailExp = /^.*<(.+)>.*$/;
-  const nameExp = /^(.*\S).*<.*$/;
-
-  try {
-    return {
-      name: nameExp.exec(author)[1],
-      email: emailExp.exec(author)[1],
-    };
-  } catch {
-    return undefined;
-  }
+  if (typeof author !== 'string') return undefined;
+  const match = /^([^<>\r\n]+)<([^<>\s@]+@[^<>\s@]+)>$/.exec(author.trim());
+  if (!match?.[1].trim()) return undefined;
+  return { name: match[1].trim(), email: match[2] };
 }
 
 function flagsToCfg(flags, src) {
@@ -96,6 +89,8 @@ function isValid(config) {
 module.exports = (flags, src) => {
   const cliCfg = flagsToCfg(flags, src);
   if (flags.repo !== undefined && !cliCfg.remote.user) return null;
+  if (flags.commitAuthor !== undefined && !cliCfg.commit.author) return null;
+  if (flags.dryRun !== undefined) return null;
   const fileCfg = pkgConf.sync('github-pages');
   // Only the caller may change where credentials are sent.
   const { api = {} } = fileCfg;
@@ -109,7 +104,12 @@ module.exports = (flags, src) => {
   )
     return null;
   // Never inherit permission to remove root files or raise the limit from a project.
-  if (fileCfg.cleanRoot !== undefined || fileCfg.maxDelete !== undefined) return null;
+  if (
+    fileCfg.dryRun !== undefined ||
+    fileCfg.cleanRoot !== undefined ||
+    fileCfg.maxDelete !== undefined
+  )
+    return null;
   if (flags.mappings !== undefined) {
     delete fileCfg.src;
     delete fileCfg.dest;

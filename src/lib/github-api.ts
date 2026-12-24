@@ -76,7 +76,11 @@ export class GitHubApi {
   readonly ref;
   private readonly headers;
 
-  constructor({ remote, auth, api = {} }: GithubPages.Config) {
+  constructor(config: GithubPages.Config) {
+    if (!config?.remote) throw new GitHubError('Specify a repository and branch.');
+    const { remote, auth, api = {} } = config;
+    if (!auth) throw new GitHubError('Supply a token for GitHub authentication.');
+    if (!api) throw new GitHubError('Check the API configuration.');
     const { user, repo, ref } = remote;
     if (
       typeof user !== 'string' ||

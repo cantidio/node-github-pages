@@ -69,7 +69,15 @@ test('one child commit preserves authorship and uses a non-forced ref update', a
   writeFileSync(join(src, '.nojekyll'), '');
   chmodSync(index, 0o755);
   const result = await pages.publish();
-  assert.deepEqual(result, { ref: 'refs/heads/gh-pages', object: { sha: ids.newCommit } });
+  assert.deepEqual(result, {
+    ref,
+    object: { sha: ids.newCommit },
+    repository: 'owner/site',
+    destinations: ['/'],
+    status: 'updated',
+    liveVerified: false,
+    counts: { added: 3, changed: 0, deleted: 0, unchanged: 0, skipped: 0 },
+  });
   assert.deepEqual(sequence(requests), [
     ...reads,
     'POST blobs',
@@ -107,7 +115,12 @@ test('#10 identical repeat reads the updated branch without uploading, committin
   ];
   const { pages, requests } = await setup(t, [...first, ...second]);
   const updated = await pages.publish();
-  assert.deepEqual(await pages.publish(), { ...updated, unchanged: true });
+  assert.deepEqual(await pages.publish(), {
+    ...updated,
+    status: 'unchanged',
+    counts: { added: 0, changed: 0, deleted: 0, unchanged: 1, skipped: 0 },
+    unchanged: true,
+  });
   assert.deepEqual(sequence(requests), [
     ...steps,
     reads[0],
@@ -446,7 +459,9 @@ test('#16 first publish creates an independent site history, then an identical r
     { sha: ids.newTree, truncated: false, tree: [entry('index.html', 'home')] },
   ]);
   const created = await pages.publish();
-  assert.deepEqual(created, first.at(-1));
+  assert.equal(created.status, 'created');
+  assert.deepEqual(created.object, first.at(-1).object);
+  assert.equal(created.ref, ref);
   assert.deepEqual(sequence(requests), [
     'GET repo',
     'GET ref/heads/gh-pages',
@@ -459,7 +474,12 @@ test('#16 first publish creates an independent site history, then an identical r
   assert.deepEqual(requests[4].body, { tree: [entry('index.html', 'home')] });
   assert.deepEqual(requests[5].body, { ...config.commit, parents: [], tree: ids.newTree });
   assert.deepEqual(requests[6].body, { ref, sha: ids.newCommit });
-  assert.deepEqual(await pages.publish(), { ...created, unchanged: true });
+  assert.deepEqual(await pages.publish(), {
+    ...created,
+    status: 'unchanged',
+    counts: { added: 0, changed: 0, deleted: 0, unchanged: 1, skipped: 0 },
+    unchanged: true,
+  });
   assert.deepEqual(
     requests.slice(first.length).map((r) => r.method),
     ['GET', 'GET', 'GET', 'GET']
@@ -735,4 +755,77 @@ test('deletion limit covers all mappings and stops before blob uploads', async (
       assert.equal(requests[5].body.tree.filter((change) => change.sha === null).length, 101);
     }
   }
+});
+
+test('preview and publish share all five counts and perform independent comparisons', async (t) => {
+  const tree = [
+    entry('docs/index.html', 'before'),
+    entry('docs/current', 'home'),
+    entry('docs/stale', 'old'),
+    entry('CNAME', 'domain'),
+  ];
+  const replies = publishReplies(1, tree);
+  const { pages, config, requests } = await setup(t, [...replies.slice(0, 4), ...replies]);
+  config.dest = 'docs';
+  writeFileSync(join(config.src, 'current'), 'home');
+  writeFileSync(join(config.src, 'added'), 'extra');
+  const preview = await pages.preview();
+  assert.deepEqual(preview, {
+    status: 'preview',
+    action: 'update',
+    baseSha: ids.parent,
+    ref,
+    repository: 'owner/site',
+    destinations: ['docs'],
+    liveVerified: false,
+    counts: { added: 1, changed: 1, deleted: 1, unchanged: 1, skipped: 1 },
+  });
+  assert.deepEqual(sequence(requests), reads);
+  const published = await pages.publish();
+  assert.deepEqual(published.counts, preview.counts);
+  assert.equal(published.status, 'updated');
+  assert.deepEqual(sequence(requests), [...reads, ...steps]);
+});
+
+test('preview of first publish only checks repository and refs', async (t) => {
+  const { pages, requests } = await setup(t, initialReplies());
+  const result = await pages.preview();
+  assert.equal(result.action, 'create');
+  assert.equal(result.baseSha, null);
+  assert.equal(result.counts.added, 1);
+  assert.deepEqual(sequence(requests), [
+    'GET repo',
+    'GET ref/heads/gh-pages',
+    'GET ref/heads/main',
+  ]);
+});
+
+test('preview rejects incomplete comparisons and excessive deletions', async (t) => {
+  for (const truncated of [true, false]) {
+    const replies = publishReplies(1, [entry('docs/old', 'a')]);
+    replies[3].truncated = truncated;
+    const { pages, config, requests } = await setup(t, replies);
+    config.dest = 'docs';
+    config.maxDelete = 0;
+    await assert.rejects(pages.preview(), truncated ? /incomplete/ : /Deletion limit/);
+    assert.deepEqual(sequence(requests), reads);
+  }
+});
+
+test('invalid Node settings and misplaced preview flags fail before network access', async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  for (const [options, reason] of [
+    [{ remote: undefined }, /repository/],
+    [{ auth: null }, /token/],
+    [{ api: null }, /API/],
+    [{ commit: undefined }, /message/],
+    [{ commit: { message: 'msg', author: { name: 'Bot', email: 'bad' } } }, /author/],
+  ]) {
+    const invalid = new GithubPages({ ...config, ...options });
+    await assert.rejects(invalid.preview(), reason);
+    await assert.rejects(invalid.publish(), reason);
+  }
+  await assert.rejects(pages.publish({ dryRun: true }), /preview/);
+  await assert.rejects(new GithubPages({ ...config, dryRun: true }).publish(), /preview/);
+  assert.deepEqual(requests, []);
 });

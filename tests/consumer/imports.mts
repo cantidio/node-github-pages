@@ -27,3 +27,8 @@ if (mapped?.mappings?.length !== 2) throw new Error('Missing mappings');
 new GithubPages(mapped);
 // @ts-expect-error choose one source form
 const _mixed: GithubPages.Config = { ...mapped, src: 'other', mappings };
+
+const preview: () => Promise<GithubPages.Preview> = pages.preview.bind(pages);
+// @ts-expect-error preview never returns a newly written commit
+const _write: () => Promise<GithubPages.Result> = preview;
+new GithubPages(mapped, (stage: GithubPages.Stage) => String(stage));

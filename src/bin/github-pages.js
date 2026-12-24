@@ -11,10 +11,13 @@ const help = `Usage
 Publish one or more directories to a dedicated branch, creating it if missing.
 Initialize the repository first. The default branch is blocked.
 Named destinations remove stale files. Root files are retained by default.
-Preview is unavailable.
+A branch update does not verify a live Pages site.
 
 Options
   -r, --repo owner/site
+      --dry-run               Compare with GitHub using read-only requests
+      --json                  Print one JSON result on success
+      --debug                 Print publishing stages to stderr
       --dest directory        Manage a relative subdirectory
       --map src=dest          Repeat for disjoint destinations instead of [src]
       --clean-root            Remove stale root content except CNAME and .nojekyll
@@ -55,6 +58,8 @@ function argumentsForPublish() {
       'api-host': { type: 'string' },
       'api-path': { type: 'string' },
       'api-timeout': { type: 'string' },
+      json: { type: 'boolean' },
+      debug: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       version: { type: 'boolean', short: 'v' },
@@ -64,7 +69,7 @@ function argumentsForPublish() {
     console.log(values.help ? help : version);
     process.exit(0);
   }
-  if (values['dry-run']) fail('Preview is unavailable in this build.');
+  if (positionals.includes('--dry-run')) fail('Place --dry-run before the option terminator.');
   if (positionals.length > 1 || positionals[0]?.trim() === '') {
     fail('Specify a single source directory.');
   }
@@ -74,7 +79,8 @@ function argumentsForPublish() {
     const key = token.name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
     if (key === 'map') {
       const [src, dest, ...extra] = token.value.split('=');
-      if (!src.trim() || !dest || extra.length) fail('Use --map src=dest.');
+      if (!src.trim() || src.trim() !== src || !dest || extra.length)
+        fail('Use --map src=dest without padding.');
       flags.mappings ??= [];
       flags.mappings.push({ src, dest });
       continue;
@@ -97,7 +103,8 @@ function argumentsForPublish() {
       fail('Specify a positive integer for --api-timeout.');
     }
   }
-  return { flags, src: positionals[0] };
+  const { dryRun, json, debug, ...options } = flags;
+  return { flags: options, src: positionals[0], dryRun, json, debug };
 }
 
 let input;
@@ -116,26 +123,45 @@ try {
 }
 if (!config) {
   fail(
-    'Check the source, --repo owner/site and GH_TOKEN. Use either src or mappings. Supply cleanup options and custom API endpoints outside package.json.'
+    'Check the source, --repo owner/site, GH_TOKEN and commit author (Name <email>). Use either src or mappings. Supply cleanup options and custom API endpoints outside package.json.'
   );
 }
 
-const ghpages = new GithubPages(config);
-console.log('GithubPages:run.');
-ghpages
-  .publish()
-  .then((res) => {
-    console.log(res.unchanged ? 'GithubPages:unchanged' : 'GithubPages:done');
-  })
-  .catch((error) => {
-    if (error instanceof GitHubError) {
-      console.error('GithubPages:publish failed.', error.message);
-      process.exit(1);
-    }
-    if (error instanceof SiteError) fail(`${error.message}.`);
-    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EIO', 'ELOOP'].includes(error.code)) {
-      fail('Check that the source directory and all its files exist and are readable.');
-    }
-    console.error('GithubPages:publish failed.');
-    process.exit(1);
-  });
+function report(result) {
+  const { status, repository, ref, destinations, counts } = result;
+  if (input.json) {
+    console.log(JSON.stringify(result));
+    return;
+  }
+  const preview = status === 'preview';
+  const label = preview ? `Read-only preview (GitHub) — ${result.action}` : `Branch ${status}`;
+  console.log(`${label} ${repository} ${ref}`);
+  console.log(`Destinations ${destinations.map((path) => JSON.stringify(path)).join(', ')}`);
+  console.log(
+    Object.entries(counts)
+      .map(([name, n]) => `${n} ${name}`)
+      .join(', ')
+  );
+  if (preview)
+    console.log(result.baseSha ? `Current commit ${result.baseSha}` : 'Branch does not exist yet.');
+  else console.log(`Commit ${result.object.sha}`);
+  console.log('Live Pages site unverified.');
+}
+
+const debug = input.debug ? (stage) => console.error(`[github-pages] ${stage}`) : undefined;
+const pages = new GithubPages(config, debug);
+const operation = input.dryRun ? pages.preview() : pages.publish();
+operation.then(report).catch((error) => {
+  if (error instanceof GitHubError) {
+    console.error(error.message);
+  } else if (error instanceof SiteError) {
+    fail(`${error.message}.`);
+  } else if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EIO', 'ELOOP'].includes(error.code)) {
+    fail('Check that the source directory and all its files exist and are readable.');
+  } else {
+    console.error(
+      'Operation failed. Check the source, repository and branch state before retrying.'
+    );
+  }
+  process.exitCode = 1;
+});

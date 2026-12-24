@@ -63,7 +63,9 @@ test('help and version exit zero, missing credentials report an error on stderr 
 });
 
 for (const [label, args, src = './dist'] of [
-  ['unsupported --dry-run', ['--dry-run']],
+  ['repeated --dry-run', ['--dry-run', '--dry-run']],
+  ['malformed author', ['--commit-author', 'invalid']],
+  ['malformed preview', ['--dry-run=false']],
   ['unsafe destination', ['--dest', '../docs']],
   ['ambiguous mapping', ['--map', 'dist=docs']],
   ['malformed mapping', ['--map', 'dist']],
@@ -117,7 +119,10 @@ test('plain directory with closed stdin and no Git on PATH', async (t) => {
     GH_TOKEN: 'fixture-token',
   });
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(result.stdout, 'GithubPages:run.\nGithubPages:done\n');
+  assert.match(result.stdout, /Branch updated owner\/site refs\/heads\/gh-pages/);
+  assert.ok(result.stdout.includes(ids.newCommit));
+  assert.match(result.stdout, /Live Pages site unverified/);
+  assert.equal(result.stderr, '');
   assert.equal(requests.length, 8);
   assert.ok(requests.every((r) => r.authenticated));
   assert.deepEqual(requests[4].body, {
@@ -294,4 +299,110 @@ test('only explicit --clean-root authorizes root cleanup', async (t) => {
   });
   assert.equal(result.code, 0, result.stderr);
   assert.deepEqual(requests[5].body.tree[1], { ...stale, sha: null });
+});
+
+test('read-only human preview identifies target, root, action, counts and current revision', async (t) => {
+  const { host, requests } = await github(t, publishReplies());
+  const result = await run(t, ['dist', '-r', 'owner/site', ...host, '--dry-run'], {
+    GH_TOKEN: 'fixture-token',
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /Read-only preview .*update owner\/site refs\/heads\/gh-pages/);
+  assert.match(result.stdout, /Destinations "\/"/);
+  assert.match(result.stdout, /1 added, 0 changed, 0 deleted, 0 unchanged, 0 skipped/);
+  assert.ok(result.stdout.includes(ids.parent));
+  assert.equal(result.stderr, '');
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every((r) => r.method === 'GET'));
+});
+
+test('first publish preview lists multiple destinations without creating a branch', async (t) => {
+  const { host, requests } = await github(t, initialReplies());
+  const result = await run(
+    t,
+    ['--map', 'dist=docs', '--map', 'dist=api', '-r', 'owner/site', ...host, '--dry-run'],
+    { GH_TOKEN: 'fixture-token' }
+  );
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /create owner\/site/);
+  assert.match(result.stdout, /"docs", "api"/);
+  assert.match(result.stdout, /does not exist yet/);
+  assert.equal(requests.length, 3);
+  assert.ok(requests.every((r) => r.method === 'GET'));
+});
+
+test('JSON no-op preview and opt-in diagnostics keep credentials and metadata private', async (t) => {
+  const tree = [{ type: 'blob', mode: '100644', path: 'api/index.html', sha: blobId('hello') }];
+  const { host, requests } = await github(t, publishReplies(0, tree), 'private-token');
+  const result = await run(
+    t,
+    [
+      'dist',
+      '-r',
+      'owner/site',
+      ...host,
+      '--dest',
+      'api',
+      '--json',
+      '--debug',
+      '--dry-run',
+      '-t',
+      'private-token',
+      '-m',
+      'private-input',
+    ],
+    { GH_TOKEN: 'env-secret' }
+  );
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(JSON.parse(result.stdout), {
+    status: 'preview',
+    action: 'unchanged',
+    repository: 'owner/site',
+    ref: 'refs/heads/gh-pages',
+    destinations: ['api'],
+    baseSha: ids.parent,
+    counts: { added: 0, changed: 0, deleted: 0, unchanged: 1, skipped: 0 },
+    liveVerified: false,
+  });
+  assert.equal(result.stderr, '[github-pages] scan\n[github-pages] compare\n');
+  assert.doesNotMatch(
+    result.stdout + result.stderr,
+    /private-token|private-input|env-secret|Authorization|Bearer/
+  );
+  assert.ok(requests.every((r) => r.authenticated && r.method === 'GET'));
+});
+
+test('JSON publishing returns the written tip and keeps debugging on stderr', async (t) => {
+  const { host } = await github(t, initialReplies());
+  const result = await run(t, ['dist', '-r', 'owner/site', ...host, '--json', '--debug'], {
+    GH_TOKEN: 'fixture-token',
+  });
+  assert.equal(result.code, 0, result.stderr);
+  const written = JSON.parse(result.stdout);
+  assert.equal(written.object.sha, ids.newCommit);
+  assert.equal(written.status, 'created');
+  assert.equal(written.liveVerified, false);
+  assert.match(result.stderr, /commit\n.*create-ref/);
+  assert.doesNotMatch(result.stdout + result.stderr, /fixture-token|Bearer|Authorization|aGVsbG8=/);
+});
+
+test('JSON failures leave stdout empty and never expose API error bodies', async (t) => {
+  const { host, requests } = await github(t, [403]);
+  const result = await run(
+    t,
+    ['dist', '-r', 'owner/site', ...host, '--dry-run', '--json', '--debug'],
+    { GH_TOKEN: 'fixture-token' }
+  );
+  assert.equal(result.code, 1);
+  assert.equal(result.stdout, '');
+  assert.match(result.stderr, /compare[\s\S]*403/);
+  assert.doesNotMatch(result.stderr, /private-input|fixture-token/);
+  assert.equal(requests.length, 1);
+});
+
+test('padded mapping sources fail during argument parsing', async (t) => {
+  const result = await run(t, ['--map', ' dist =docs', '--json', '--dry-run']);
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /without padding/);
+  assert.equal(result.stdout, '');
 });

@@ -8,12 +8,17 @@ const { SiteError } = require('../lib/site-files');
 const help = `Usage
   github-pages [options] [src]
 
-Publish the contents of one directory to a dedicated branch, creating it if missing.
+Publish one or more directories to a dedicated branch, creating it if missing.
 Initialize the repository first. The default branch is blocked.
-Files absent from the directory are removed. Preview is unavailable.
+Named destinations remove stale files. Root files are retained by default.
+Preview is unavailable.
 
 Options
   -r, --repo owner/site
+      --dest directory        Manage a relative subdirectory
+      --map src=dest          Repeat for disjoint destinations instead of [src]
+      --clean-root            Remove stale root content except CNAME and .nojekyll
+      --max-delete count      Maximum removals across destinations (default 100)
   -t, --token value           Prefer the GH_TOKEN environment variable
   -m, --commit-message text
   -a, --commit-author "Name <email>"
@@ -36,6 +41,10 @@ function argumentsForPublish() {
     allowPositionals: true,
     tokens: true,
     options: {
+      dest: { type: 'string' },
+      map: { type: 'string', multiple: true },
+      'clean-root': { type: 'boolean' },
+      'max-delete': { type: 'string' },
       repo: { type: 'string', short: 'r' },
       token: { type: 'string', short: 't' },
       'commit-message': { type: 'string', short: 'm' },
@@ -63,10 +72,23 @@ function argumentsForPublish() {
   for (const token of tokens) {
     if (token.kind !== 'option') continue;
     const key = token.name.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase());
-    if (Object.hasOwn(flags, key) || !token.value.trim()) {
+    if (key === 'map') {
+      const [src, dest, ...extra] = token.value.split('=');
+      if (!src.trim() || !dest || extra.length) fail('Use --map src=dest.');
+      flags.mappings ??= [];
+      flags.mappings.push({ src, dest });
+      continue;
+    }
+    if (Object.hasOwn(flags, key) || (token.value !== undefined && !token.value.trim())) {
       fail('Options must have one nonempty value each.');
     }
-    flags[key] = token.value;
+    flags[key] = token.value ?? true;
+  }
+  if (flags.mappings && (positionals.length || flags.dest))
+    fail('Use --map alone without a positional source or --dest.');
+  if (flags.maxDelete !== undefined) {
+    if (!/^\d+$/.test(flags.maxDelete)) fail('Specify a nonnegative integer for --max-delete.');
+    flags.maxDelete = Number(flags.maxDelete);
   }
   if (flags.apiTimeout !== undefined) {
     if (!/^\d+$/.test(flags.apiTimeout)) fail('Specify decimal milliseconds for --api-timeout.');
@@ -94,7 +116,7 @@ try {
 }
 if (!config) {
   fail(
-    'Check the source, --repo owner/site and GH_TOKEN. Supply custom API endpoints outside package.json.'
+    'Check the source, --repo owner/site and GH_TOKEN. Use either src or mappings. Supply cleanup options and custom API endpoints outside package.json.'
   );
 }
 

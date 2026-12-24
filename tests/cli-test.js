@@ -64,7 +64,11 @@ test('help and version exit zero, missing credentials report an error on stderr 
 
 for (const [label, args, src = './dist'] of [
   ['unsupported --dry-run', ['--dry-run']],
-  ['unsupported destination', ['--dest', 'docs']],
+  ['unsafe destination', ['--dest', '../docs']],
+  ['ambiguous mapping', ['--map', 'dist=docs']],
+  ['malformed mapping', ['--map', 'dist']],
+  ['negative deletion limit', ['--max-delete', '-1']],
+  ['repeated cleanup', ['--clean-root', '--clean-root']],
   ['misspelled preview', ['--dry-rnu']],
   ['unknown option containing a secret', ['--bad=private-input']],
   ['missing repository value', ['--repo']],
@@ -237,4 +241,57 @@ test('package endpoints cannot redirect credentials and unsupported versions sta
     assert.doesNotMatch(result.stderr + result.stdout, /private-input|fixture-token|at Object/);
   }
   assert.deepEqual(requests, []);
+});
+
+test('CLI --dest uses an explicit deletion limit and preserves unrelated paths', async (t) => {
+  const stale = { path: 'docs/old', mode: '100644', type: 'blob', sha: blobId('old') };
+  for (const limit of ['0', '1']) {
+    const { host, requests } = await github(t, publishReplies(1, [stale]));
+    const result = await run(
+      t,
+      ['dist', '-r', 'owner/site', ...host, '--dest', 'docs', '--max-delete', limit],
+      { GH_TOKEN: 'fixture-token' }
+    );
+    if (limit === '0') {
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /Deletion limit/);
+      assert.ok(requests.every((r) => r.method === 'GET'));
+    } else {
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(requests[5].body.tree[0].path, 'docs/index.html');
+      assert.deepEqual(requests[5].body.tree[1], { ...stale, sha: null });
+    }
+  }
+});
+
+test('repeated --map and package mappings create the same first commit', async (t) => {
+  const mappings = [
+    { src: 'dist', dest: 'docs' },
+    { src: 'dist', dest: 'preview' },
+  ];
+  for (const args of [[], ['--map', 'dist=docs', '--map', 'dist=preview']]) {
+    const { host, requests } = await github(t, initialReplies());
+    const result = await run(
+      t,
+      ['-r', 'owner/site', ...host, ...args],
+      { GH_TOKEN: 'fixture-token' },
+      args.length ? { src: 'empty', dest: 'wrong' } : { mappings }
+    );
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(
+      requests[4].body.tree.map((row) => row.path),
+      ['docs/index.html', 'preview/index.html']
+    );
+    assert.equal(requests.length, 7);
+  }
+});
+
+test('only explicit --clean-root authorizes root cleanup', async (t) => {
+  const stale = { path: 'old', mode: '100644', type: 'blob', sha: blobId('old') };
+  const { host, requests } = await github(t, publishReplies(1, [stale]));
+  const result = await run(t, ['dist', '-r', 'owner/site', ...host, '--clean-root'], {
+    GH_TOKEN: 'fixture-token',
+  });
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(requests[5].body.tree[1], { ...stale, sha: null });
 });

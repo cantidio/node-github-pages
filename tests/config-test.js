@@ -20,14 +20,14 @@ function project(t, config = {}) {
 
 test('objectMerge combines nested keys, skips undefined and preserves its inputs', () => {
   const left = { a: { value: 1, keep: true }, b: 2 };
-  const right = { a: { value: 3 }, b: undefined, c: 4 };
+  const right = { a: { value: 3, keep: undefined }, b: undefined, c: 4 };
   assert.deepEqual(objectMerge(left, undefined, right), {
     a: { value: 3, keep: true },
     b: 2,
     c: 4,
   });
   assert.deepEqual(left, { a: { value: 1, keep: true }, b: 2 });
-  assert.deepEqual(right, { a: { value: 3 }, b: undefined, c: 4 });
+  assert.deepEqual(right, { a: { value: 3, keep: undefined }, b: undefined, c: 4 });
 });
 
 test('defaults capture GH_TOKEN at import, independent of later flags and environment', (t) => {

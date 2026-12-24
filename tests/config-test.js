@@ -3,7 +3,7 @@ const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 
-// node --test isolates test files. v3 captures this value when the module loads.
+// node --test isolates test files. Set a known credential for this process.
 process.env.GH_TOKEN = 'environment-token';
 const { GithubPages, directory } = require('./fixtures');
 const { parseConfig, objectMerge } = GithubPages;
@@ -30,7 +30,7 @@ test('objectMerge combines nested keys, skips undefined and preserves its inputs
   assert.deepEqual(right, { a: { value: 3, keep: undefined }, b: undefined, c: 4 });
 });
 
-test('defaults capture GH_TOKEN at import, independent of later flags and environment', (t) => {
+test('parseConfig reads GH_TOKEN per call and keeps defaults free of secrets', (t) => {
   project(t);
   const defaults = {
     api: {
@@ -41,7 +41,7 @@ test('defaults capture GH_TOKEN at import, independent of later flags and enviro
       timeout: 5000,
     },
     remote: { ref: 'heads/gh-pages' },
-    auth: { type: 'token', token: 'environment-token' },
+    auth: { type: 'token' },
     commit: { message: 'github-pages publish.' },
   };
   assert.deepEqual(parseConfig.default, defaults);
@@ -54,23 +54,28 @@ test('defaults capture GH_TOKEN at import, independent of later flags and enviro
   const next = parseConfig({ repo: 'owner/site' }, 'dist');
   assert.deepEqual(next, {
     ...defaults,
+    auth: { type: 'token', token: 'changed' },
     remote: { user: 'owner', repo: 'site', ref: 'heads/gh-pages' },
     src: 'dist',
   });
   assert.equal(parseConfig.isValid(next), true);
 });
 
-test('flags override the nearest package, which overrides defaults and GH_TOKEN', (t) => {
+test('flags override GH_TOKEN and the nearest package', (t) => {
   const file = {
     src: 'from-file',
     remote: { user: 'a', repo: 'b', ref: 'heads/file' },
-    api: { host: 'file.example', pathPrefix: '/file', timeout: 1000 },
+    api: { timeout: 1000 },
     auth: { type: 'oauth', token: 'file-token' },
     commit: { message: 'file', author: { name: 'File', email: 'file@example.org' } },
   };
   project(t, file);
   const fromFile = parseConfig({});
-  assert.deepEqual(fromFile, { ...file, api: { ...parseConfig.default.api, ...file.api } });
+  assert.deepEqual(fromFile, {
+    ...file,
+    auth: { type: 'token', token: 'environment-token' },
+    api: { ...parseConfig.default.api, ...file.api },
+  });
   const config = parseConfig(
     {
       repo: 'owner/docs',
@@ -114,4 +119,13 @@ test('incomplete input returns null and isValid may return a non-boolean falsy v
   assert.equal(parseConfig({ repo: 'a/b', token: '' }, 'dist'), null);
   assert.equal(parseConfig.isValid(null), undefined);
   assert.equal(parseConfig.isValid({ remote: { user: 'a', repo: 'b' } }), undefined);
+});
+
+test('legacy token is used only when explicit and environment credentials are absent', (t) => {
+  project(t, { auth: { token: 'file-token' } });
+  delete process.env.GH_TOKEN;
+  t.after(() => {
+    process.env.GH_TOKEN = 'environment-token';
+  });
+  assert.equal(parseConfig({ repo: 'owner/site' }, 'dist').auth.token, 'file-token');
 });

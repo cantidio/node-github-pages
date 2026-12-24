@@ -12,7 +12,6 @@ const defaultCfg = {
   },
   auth: {
     type: 'token',
-    token: process.env.GH_TOKEN,
   },
   remote: {
     ref: 'heads/gh-pages',
@@ -60,8 +59,8 @@ function flagsToCfg(flags, src) {
       timeout: flags.apiTimeout,
     },
     auth: {
-      type: flags.token ? 'token' : undefined,
-      token: flags.token,
+      type: (flags.token ?? process.env.GH_TOKEN) ? 'token' : undefined,
+      token: flags.token ?? process.env.GH_TOKEN,
     },
     commit: {
       message: flags.commitMessage,
@@ -85,6 +84,17 @@ module.exports = (flags, src) => {
   const cliCfg = flagsToCfg(flags, src);
   if (flags.repo !== undefined && !cliCfg.remote.user) return null;
   const fileCfg = pkgConf.sync('github-pages');
+  // Only the caller may change where credentials are sent.
+  const { api = {} } = fileCfg;
+  if (
+    !api ||
+    (api.host !== undefined && api.host !== 'api.github.com') ||
+    (api.protocol !== undefined && api.protocol !== 'https') ||
+    (api.pathPrefix !== undefined && api.pathPrefix !== '') ||
+    api.port !== undefined ||
+    api.proxy !== undefined
+  )
+    return null;
   const config = objectMerge(defaultCfg, fileCfg, cliCfg);
 
   if (!isValid(config)) {

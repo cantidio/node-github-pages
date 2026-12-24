@@ -33,14 +33,18 @@ export async function hashSite(files: SiteFile[]): Promise<HashedFile[]> {
   return entries;
 }
 
-export function planTree(files: HashedFile[], base: string, remote: GitTree) {
-  if (remote?.sha !== base || remote.truncated !== false || !Array.isArray(remote.tree)) {
+export function planTree(files: HashedFile[], prior?: { base: string; remote: GitTree }) {
+  const remote = prior?.remote;
+  if (
+    prior &&
+    (remote?.sha !== prior.base || remote.truncated !== false || !Array.isArray(remote.tree))
+  ) {
     throw new Error('Cannot compare an incomplete GitHub tree');
   }
 
   const previous = new Map<string, Entry>();
   const known = new Set<string>();
-  for (const entry of remote.tree) {
+  for (const entry of remote?.tree ?? []) {
     if (
       !entry?.path ||
       !entry.mode ||

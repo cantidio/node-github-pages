@@ -4,7 +4,15 @@ const { once } = require('node:events');
 const { mkdirSync, writeFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { cli, directory, github, publishReplies, blobId } = require('./fixtures');
+const {
+  ids,
+  cli,
+  directory,
+  github,
+  initialReplies,
+  publishReplies,
+  blobId,
+} = require('./fixtures');
 
 async function run(t, args, env = {}, config) {
   const cwd = directory(t);
@@ -44,20 +52,15 @@ test('help and version exit zero, missing credentials report an error on stderr 
   const version = await run(t, ['--version']);
   assert.equal(version.code, 0);
   assert.equal(version.stdout.trim(), '3.0.2');
-  const { proxy, requests } = await github(t, []);
+  const { host, requests } = await github(t, []);
   const missing = await run(t, ['./dist', '--repo', 'owner/site', ...host], {
     GITHUB_TOKEN: 'ignored-by-v3',
-    HTTPS_PROXY: proxy,
   });
   assert.equal(requests.length, 0);
   assert.equal(missing.code, 1);
   assert.match(missing.stderr, /GH_TOKEN/);
   assert.equal(missing.stdout, '');
 });
-
-// The legacy client accepts a proxy but the CLI has no API port flag.
-// Route all requests to the loopback fake and use a reserved .invalid hostname.
-const host = ['--api-host', 'pages.invalid'];
 
 for (const [label, args, src = './dist'] of [
   ['unsupported --dry-run', ['--dry-run']],
@@ -70,14 +73,17 @@ for (const [label, args, src = './dist'] of [
   ['multiple sources', ['./other']],
   ['empty source', [], ''],
   ['empty branch', ['--remote-ref=']],
+  ['hex timeout', ['--api-timeout', '0x10']],
+  ['scientific timeout', ['--api-timeout', '1e3']],
+  ['zero timeout', ['--api-timeout', '0']],
   ['invalid timeout', ['--api-timeout', 'no']],
 ]) {
   test(`${label} fails before connecting even with a configured target`, async (t) => {
-    const { proxy, requests } = await github(t, publishReplies());
+    const { host, requests } = await github(t, publishReplies());
     const result = await run(
       t,
       [src, ...host, ...args],
-      { GH_TOKEN: 'fixture-token', HTTPS_PROXY: proxy },
+      { GH_TOKEN: 'fixture-token' },
       { src: './dist', remote: { user: 'default-owner', repo: 'default-site' } }
     );
     assert.equal(requests.length, 0);
@@ -89,50 +95,42 @@ for (const [label, args, src = './dist'] of [
 
 test('unchanged artifact exits zero with no writes', async (t) => {
   const tree = [{ type: 'blob', mode: '100644', path: 'index.html', sha: blobId('hello') }];
-  const { proxy, requests } = await github(t, publishReplies(0, tree).slice(0, 3));
+  const { host, requests } = await github(t, publishReplies(0, tree).slice(0, 4));
   const result = await run(t, ['./dist', '--repo', 'owner/site', ...host], {
     GH_TOKEN: 'fixture-token',
-    HTTPS_PROXY: proxy,
   });
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /unchanged/);
   assert.deepEqual(
     requests.map((r) => r.method),
-    ['GET', 'GET', 'GET']
+    ['GET', 'GET', 'GET', 'GET']
   );
 });
 
 test('plain directory with closed stdin and no Git on PATH', async (t) => {
-  const { proxy, requests } = await github(t, publishReplies());
+  const { host, requests } = await github(t, publishReplies());
   const result = await run(t, ['./dist', '--repo', 'owner/site', ...host], {
     GH_TOKEN: 'fixture-token',
-    HTTPS_PROXY: proxy,
   });
   assert.equal(result.code, 0, result.stderr);
-  assert.equal(
-    result.stdout,
-    'GithubPages:run.\nGithubPages:publish heads/gh-pages\nGithubPages:done\n'
-  );
-  assert.equal(requests.length, 7);
+  assert.equal(result.stdout, 'GithubPages:run.\nGithubPages:done\n');
+  assert.equal(requests.length, 8);
   assert.ok(requests.every((r) => r.authenticated));
-  assert.deepEqual(requests[3].body, {
+  assert.deepEqual(requests[4].body, {
     encoding: 'base64',
     content: Buffer.from('hello').toString('base64'),
   });
-  assert.equal(
-    requests[0].url,
-    'https://pages.invalid:443/repos/owner/site/git/refs/heads%2Fgh-pages'
-  );
-  assert.deepEqual(requests[5].body, {
+  assert.equal(requests[1].url, '/repos/owner/site/git/ref/heads/gh-pages');
+  assert.deepEqual(requests[6].body, {
     message: 'github-pages publish.',
-    parents: ['parent'],
-    tree: 'new-tree',
+    parents: [ids.parent],
+    tree: ids.newTree,
   });
-  assert.equal(requests[6].method, 'PATCH');
+  assert.equal(requests[7].method, 'PATCH');
 });
 
 test('unattended artifact job honors aliases, target and Enterprise prefix despite CI metadata', async (t) => {
-  const { proxy, requests } = await github(t, publishReplies(), 'flag-token');
+  const { host, requests } = await github(t, publishReplies(1, [], 'heads/docs'), 'flag-token');
   const result = await run(
     t,
     [
@@ -159,32 +157,28 @@ test('unattended artifact job honors aliases, target and Enterprise prefix despi
       GITHUB_REPOSITORY: 'wrong/target',
       GITHUB_REF: 'refs/heads/main',
       GH_TOKEN: 'environment-token',
-      HTTPS_PROXY: proxy,
     }
   );
   assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /publish heads\/docs/);
   assert.doesNotMatch(result.stdout + result.stderr, /flag-token|environment-token/);
-  assert.ok(
-    requests.every((r) => r.authenticated && r.url.includes('/api/v3/repos/owner/site/git/'))
-  );
-  assert.deepEqual(requests[5].body.author, { name: 'CI Bot', email: 'ci@example.org' });
-  assert.equal(requests[5].body.message, 'Release');
-  assert.match(requests[6].url, /refs\/heads%2Fdocs$/);
+  assert.ok(requests.every((r) => r.authenticated && r.url.startsWith('/api/v3/repos/owner/site')));
+  assert.deepEqual(requests[6].body.author, { name: 'CI Bot', email: 'ci@example.org' });
+  assert.equal(requests[6].body.message, 'Release');
+  assert.match(requests[7].url, /refs\/heads\/docs$/);
 });
 
 for (const [failure, replies] of [
   ['access denial', [403]],
   ['ref conflict', [...publishReplies().slice(0, -1), 409]],
 ]) {
-  test(`${failure} prints a generic stderr diagnostic and exits one`, async (t) => {
-    const { proxy, requests } = await github(t, replies);
+  test(`${failure} prints a safe HTTP diagnostic and exits one`, async (t) => {
+    const { host, requests } = await github(t, replies);
     const result = await run(t, ['./dist', '-r', 'owner/site', ...host], {
       GH_TOKEN: 'fixture-token',
-      HTTPS_PROXY: proxy,
     });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /GithubPages:publish failed/);
+    assert.match(result.stderr, /GitHub HTTP (403|409)/);
+    assert.doesNotMatch(result.stderr, /private-input|fixture-token/);
     assert.doesNotMatch(result.stdout, /done/);
     assert.equal(requests.length, replies.length);
   });
@@ -192,10 +186,9 @@ for (const [failure, replies] of [
 
 for (const src of ['./missing', './empty']) {
   test(`CLI rejects ${src} before any API request`, async (t) => {
-    const { proxy, requests } = await github(t, publishReplies());
+    const { host, requests } = await github(t, publishReplies());
     const result = await run(t, [src, '--repo', 'owner/site', ...host], {
       GH_TOKEN: 'fixture-token',
-      HTTPS_PROXY: proxy,
     });
     assert.equal(result.code, 1);
     assert.equal(requests.length, 0);
@@ -203,3 +196,45 @@ for (const src of ['./missing', './empty']) {
     assert.doesNotMatch(result.stderr + result.stdout, /fixture-token/);
   });
 }
+
+test('first publish supports a nested Enterprise branch from a plain directory', async (t) => {
+  const { host, requests } = await github(t, initialReplies('heads/docs/v4'));
+  const result = await run(
+    t,
+    [
+      './dist',
+      '-r',
+      'owner/site',
+      ...host,
+      '--api-path',
+      '/api/v3',
+      '--remote-ref',
+      'heads/docs/v4',
+    ],
+    { GH_TOKEN: 'fixture-token' }
+  );
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(requests[1].url, '/api/v3/repos/owner/site/git/ref/heads/docs/v4');
+  assert.equal(requests.at(-1).body.ref, 'refs/heads/docs/v4');
+  assert.equal(requests.at(-1).method, 'POST');
+});
+
+test('package endpoints cannot redirect credentials and unsupported versions stay private', async (t) => {
+  const { host, requests, api } = await github(t, []);
+  for (const [args, settings] of [
+    [[], api],
+    [host, { version: 'private-input' }],
+    [[...host, '--api-version', 'private-input'], {}],
+  ]) {
+    const result = await run(
+      t,
+      ['./dist', '-r', 'owner/site', ...args],
+      { GH_TOKEN: 'fixture-token' },
+      { api: settings }
+    );
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /custom API|Unsupported API/);
+    assert.doesNotMatch(result.stderr + result.stdout, /private-input|fixture-token|at Object/);
+  }
+  assert.deepEqual(requests, []);
+});

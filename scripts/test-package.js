@@ -22,6 +22,7 @@ try {
     'LICENSE',
     'README.md',
     'build/bin/github-pages.js',
+    'build/lib/github-api.js',
     'build/lib/github-pages.d.ts',
     'build/lib/github-pages.js',
     'build/lib/github-tree.js',

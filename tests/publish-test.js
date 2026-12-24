@@ -3,17 +3,37 @@ const { chmodSync, mkdirSync, statSync, unlinkSync, writeFileSync } = require('n
 const fs = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
-const { GithubPages, directory, github, publishReplies, blobId } = require('./fixtures');
+const {
+  ids,
+  repo,
+  GithubPages,
+  directory,
+  github,
+  initialReplies,
+  publishReplies,
+  blobId,
+} = require('./fixtures');
 
 const root = '/repos/owner/site/git/';
-const ref = 'refs/heads%2Fgh-pages';
-const reads = [`GET ${ref}`, 'GET commits/parent', 'GET trees/old-tree?recursive=true'];
+const ref = 'refs/heads/gh-pages';
+const reads = [
+  'GET repo',
+  'GET ref/heads/gh-pages',
+  `GET commits/${ids.parent}`,
+  `GET trees/${ids.oldTree}?recursive=true`,
+];
 const writes = ['POST trees', 'POST commits', `PATCH ${ref}`];
 const steps = [...reads, 'POST blobs', ...writes];
 
 function sequence(requests) {
-  assert.ok(requests.every((r) => r.authenticated && r.url.startsWith(root)));
-  return requests.map(({ method, url }) => `${method} ${url.slice(root.length)}`);
+  assert.ok(
+    requests.every(
+      (r) => r.authenticated && (r.url === '/repos/owner/site' || r.url.startsWith(root))
+    )
+  );
+  return requests.map(({ method, url }) =>
+    url === '/repos/owner/site' ? `${method} repo` : `${method} ${url.slice(root.length)}`
+  );
 }
 
 function entry(path, data, mode = '100644') {
@@ -49,7 +69,7 @@ test('one child commit preserves authorship and uses a non-forced ref update', a
   writeFileSync(join(src, '.nojekyll'), '');
   chmodSync(index, 0o755);
   const result = await pages.publish();
-  assert.deepEqual(result, { ref: 'refs/heads/gh-pages', object: { sha: 'new-commit' }, meta: {} });
+  assert.deepEqual(result, { ref: 'refs/heads/gh-pages', object: { sha: ids.newCommit } });
   assert.deepEqual(sequence(requests), [
     ...reads,
     'POST blobs',
@@ -57,28 +77,33 @@ test('one child commit preserves authorship and uses a non-forced ref update', a
     'POST blobs',
     ...writes,
   ]);
-  const blobs = requests.slice(3, 6);
+  const blobs = requests.slice(4, 7);
   assert.ok(blobs.every((r) => r.body.encoding === 'base64'));
   assert.ok(blobs.some((r) => binary.equals(Buffer.from(r.body.content, 'base64'))));
   const mode = statSync(index).mode & 0o100 ? '100755' : '100644';
   assert.deepEqual(
-    new Set(requests[6].body.tree),
+    new Set(requests[7].body.tree),
     new Set([
       entry('index.html', site, mode),
       entry('assets/星.bin', binary),
       entry('.nojekyll', ''),
     ])
   );
-  assert.deepEqual(requests[7].body, { ...config.commit, tree: 'new-tree', parents: ['parent'] });
-  assert.deepEqual(requests[8].body, { sha: 'new-commit', force: false });
+  assert.deepEqual(requests[8].body, {
+    ...config.commit,
+    tree: ids.newTree,
+    parents: [ids.parent],
+  });
+  assert.deepEqual(requests[9].body, { sha: ids.newCommit, force: false });
 });
 
 test('#10 identical repeat reads the updated branch without uploading, committing or moving it', async (t) => {
   const first = publishReplies();
   const second = [
+    repo,
     first.at(-1),
-    { tree: { sha: 'new-tree' } },
-    { sha: 'new-tree', truncated: false, tree: [entry('index.html', 'home')] },
+    { tree: { sha: ids.newTree } },
+    { sha: ids.newTree, truncated: false, tree: [entry('index.html', 'home')] },
   ];
   const { pages, requests } = await setup(t, [...first, ...second]);
   const updated = await pages.publish();
@@ -86,37 +111,39 @@ test('#10 identical repeat reads the updated branch without uploading, committin
   assert.deepEqual(sequence(requests), [
     ...steps,
     reads[0],
-    'GET commits/new-commit',
-    'GET trees/new-tree?recursive=true',
+    reads[1],
+    `GET commits/${ids.newCommit}`,
+    `GET trees/${ids.newTree}?recursive=true`,
   ]);
 });
 
 test('a second changed build descends from the first and uses its own author', async (t) => {
   const first = publishReplies();
   const second = [
+    repo,
     first.at(-1),
-    { tree: { sha: 'new-tree' } },
-    { sha: 'new-tree', truncated: false, tree: [entry('index.html', 'home')] },
+    { tree: { sha: ids.newTree } },
+    { sha: ids.newTree, truncated: false, tree: [entry('index.html', 'home')] },
     'blob',
-    { sha: 'next-tree' },
-    { sha: 'next-commit' },
-    { ref: 'refs/heads/gh-pages', object: { sha: 'next-commit' } },
+    { sha: ids.nextTree },
+    { sha: ids.nextCommit },
+    { ref: 'refs/heads/gh-pages', object: { sha: ids.nextCommit } },
   ];
   const { pages, requests, config } = await setup(t, [...first, ...second]);
   const previous = await pages.publish();
   config.commit.author = { name: 'Another Author', email: 'another@example.org' };
   writeFileSync(join(config.src, 'index.html'), 'updated');
   const result = await pages.publish();
-  assert.equal(result.object.sha, 'next-commit');
+  assert.equal(result.object.sha, ids.nextCommit);
   const commits = requests.filter((request) => request.url.endsWith('/commits'));
   assert.equal(commits.length, 2);
-  assert.deepEqual(commits[0].body.parents, ['parent']);
+  assert.deepEqual(commits[0].body.parents, [ids.parent]);
   assert.deepEqual(commits[1].body, {
     ...config.commit,
-    tree: 'next-tree',
+    tree: ids.nextTree,
     parents: [previous.object.sha],
   });
-  assert.deepEqual(requests.at(-1).body, { sha: 'next-commit', force: false });
+  assert.deepEqual(requests.at(-1).body, { sha: ids.nextCommit, force: false });
 });
 
 test('reuse matching bytes across paths, including duplicates and nested assets', async (t) => {
@@ -132,8 +159,8 @@ test('reuse matching bytes across paths, including duplicates and nested assets'
   writeFileSync(join(config.src, 'second'), 'new');
   await pages.publish();
   assert.deepEqual(sequence(requests), steps);
-  assert.equal(requests[3].body.content, Buffer.from('new').toString('base64'));
-  assert.equal(requests[4].body.tree.length, 4);
+  assert.equal(requests[4].body.content, Buffer.from('new').toString('base64'));
+  assert.equal(requests[5].body.tree.length, 4);
 });
 
 for (const [reason, tree] of [
@@ -145,18 +172,19 @@ for (const [reason, tree] of [
     const { pages, requests } = await setup(t, publishReplies(0, tree));
     await pages.publish();
     assert.deepEqual(sequence(requests), [...reads, ...writes]);
-    assert.deepEqual(requests[3].body, { tree: [entry('index.html', 'home')] });
+    assert.deepEqual(requests[4].body, { tree: [entry('index.html', 'home')] });
   });
 }
 
 for (const [stage, code, description] of [
-  [0, 404, '#16 missing ref'],
-  [1, 403, 'denied parent read'],
-  [2, 403, 'denied tree read'],
-  [3, 422, 'blob rejection'],
-  [4, 422, 'tree rejection'],
-  [5, 403, 'commit rejection'],
-  [6, 409, 'concurrent ref update'],
+  [0, 404, 'inaccessible repo'],
+  [1, 403, 'denied ref read'],
+  [2, 403, 'denied parent read'],
+  [3, 403, 'denied tree read'],
+  [4, 422, 'blob rejection'],
+  [5, 422, 'tree rejection'],
+  [6, 403, 'commit rejection'],
+  [7, 409, 'concurrent ref update'],
 ]) {
   test(`${description} stops publishing without retry or force`, async (t) => {
     const replies = publishReplies();
@@ -164,13 +192,13 @@ for (const [stage, code, description] of [
     const { pages, requests } = await setup(t, replies);
     await assert.rejects(pages.publish(), { code });
     assert.deepEqual(sequence(requests), steps.slice(0, stage + 1));
-    if (stage === 6) assert.equal(requests[stage].body.force, false);
+    if (stage === 7) assert.equal(requests[stage].body.force, false);
   });
 }
 
 test('partial upload failure leaves the ref untouched', async (t) => {
   const replies = publishReplies(2);
-  replies[4] = 422;
+  replies[5] = 422;
   const { pages, requests, config } = await setup(t, replies);
   writeFileSync(join(config.src, 'other.txt'), 'other');
   await assert.rejects(pages.publish(), { code: 422 });
@@ -193,7 +221,7 @@ test('empty source rejects before connecting', async (t) => {
 
 test('truncated remote tree cannot trigger a replacement', async (t) => {
   const replies = publishReplies();
-  replies[2].truncated = true;
+  replies[3].truncated = true;
   const { pages, requests } = await setup(t, replies);
   await assert.rejects(pages.publish(), /incomplete/);
   assert.deepEqual(sequence(requests), reads);
@@ -201,7 +229,7 @@ test('truncated remote tree cannot trigger a replacement', async (t) => {
 
 test('mismatched blob ID aborts before making a tree', async (t) => {
   const replies = publishReplies();
-  replies[3] = { sha: 'wrong' };
+  replies[4] = { sha: blobId('wrong') };
   const { pages, requests } = await setup(t, replies);
   await assert.rejects(pages.publish(), /blob ID/);
   assert.deepEqual(sequence(requests), [...reads, 'POST blobs']);
@@ -220,11 +248,11 @@ for (const [reason, tree] of [
 
 test('a matching tree ID from GitHub suppresses the commit and ref update', async (t) => {
   const replies = publishReplies();
-  replies[4] = { sha: 'old-tree' };
+  replies[5] = { sha: ids.oldTree };
   const { pages, requests } = await setup(t, replies);
   const result = await pages.publish();
   assert.equal(result.unchanged, true);
-  assert.equal(result.object.sha, 'parent');
+  assert.equal(result.object.sha, ids.parent);
   assert.deepEqual(sequence(requests), [...reads, 'POST blobs', 'POST trees']);
 });
 
@@ -298,7 +326,7 @@ test('reject nested Git metadata but keep ordinary dotfiles', async (t) => {
   assert.deepEqual(requests, []);
   unlinkSync(gitFile);
   await pages.publish();
-  assert.deepEqual(requests[6].body.tree.map((row) => row.path).sort(), [
+  assert.deepEqual(requests[7].body.tree.map((row) => row.path).sort(), [
     '.well-known/example',
     'CNAME',
     'index.html',
@@ -357,8 +385,8 @@ test('a blank programmatic source never selects the current directory', async (t
 });
 
 for (const [stage, label] of [
-  [2, 'during comparison'],
-  [3, 'during upload'],
+  [3, 'during comparison'],
+  [4, 'during upload'],
 ]) {
   test(`a file edited ${label} aborts before the tree is written`, async (t) => {
     const replies = publishReplies();
@@ -402,5 +430,130 @@ test('a wide site with duplicate binary assets uploads one blob', async (t) => {
     writeFileSync(join(config.src, `asset-${i}.bin`), Buffer.from([0, 255]));
   await pages.publish();
   assert.deepEqual(sequence(requests), steps);
-  assert.equal(requests[4].body.tree.length, 513);
+  assert.equal(requests[5].body.tree.length, 513);
+});
+
+test('#16 first publish creates an independent site history, then an identical run only reads', async (t) => {
+  const first = initialReplies();
+  const { pages, requests, config } = await setup(t, [
+    ...first,
+    repo,
+    first.at(-1),
+    { tree: { sha: ids.newTree } },
+    { sha: ids.newTree, truncated: false, tree: [entry('index.html', 'home')] },
+  ]);
+  const created = await pages.publish();
+  assert.deepEqual(created, first.at(-1));
+  assert.deepEqual(sequence(requests), [
+    'GET repo',
+    'GET ref/heads/gh-pages',
+    'GET ref/heads/main',
+    'POST blobs',
+    'POST trees',
+    'POST commits',
+    'POST refs',
+  ]);
+  assert.deepEqual(requests[4].body, { tree: [entry('index.html', 'home')] });
+  assert.deepEqual(requests[5].body, { ...config.commit, parents: [], tree: ids.newTree });
+  assert.deepEqual(requests[6].body, { ref, sha: ids.newCommit });
+  assert.deepEqual(await pages.publish(), { ...created, unchanged: true });
+  assert.deepEqual(
+    requests.slice(first.length).map((r) => r.method),
+    ['GET', 'GET', 'GET', 'GET']
+  );
+});
+
+for (const [label, replies, reason] of [
+  ['default target', [{ default_branch: 'GH-PAGES' }], /default branch/],
+  ['missing metadata', [{}], /initialize/],
+  ['empty repo', [repo, 409], /Initialize/],
+  ['missing default ref', [repo, 404, 404], /Initialize/],
+  ['denied default ref', [repo, 404, 403], /permissions/],
+  ['wrong ref', [repo, initialReplies()[2]], /Unexpected/],
+  ['invalid commit ID', [repo, { ref, object: { sha: '../private-input' } }], /object ID/],
+  ['missing commit', [...publishReplies().slice(0, 2), 404], /404/],
+  ['missing tree', [...publishReplies().slice(0, 3), 404], /404/],
+  ['redirect', [302], /Redirect refused/],
+  ['invalid JSON', ['invalid'], /Invalid JSON/],
+  ['bad credentials', [401], /GH_TOKEN/],
+  ['rate limit', [429], /rate limit/],
+  ['retry-after', [503], /Wait/],
+  ['repeated disconnect', ['disconnect', 'disconnect'], /connection failed/],
+  ['repeated gateway failure', [502, 504], /504/],
+]) {
+  test(`${label} stops before writes`, async (t) => {
+    const { pages, requests } = await setup(t, replies);
+    await assert.rejects(pages.publish(), (error) => {
+      assert.match(error.message, reason);
+      assert.doesNotMatch(error.stack, /private-input|fixture-token/);
+      return true;
+    });
+    assert.equal(requests.length, replies.length);
+    assert.ok(requests.every((r) => r.method === 'GET'));
+  });
+}
+
+test('timeout aborts a stalled read', async (t) => {
+  const { pages, config } = await setup(t, ['timeout']);
+  config.api.timeout = 100;
+  await assert.rejects(pages.publish(), /timed out/);
+});
+
+test('a transient read can recover once', async (t) => {
+  const { pages, requests } = await setup(t, [502, ...publishReplies()]);
+  await pages.publish();
+  assert.deepEqual(sequence(requests), ['GET repo', ...steps]);
+});
+
+for (const [action, replies, status] of [
+  ['concurrent branch creation', initialReplies(), 422],
+  ['branch creation denied', initialReplies(), 403],
+  ['protected branch', publishReplies(), 403],
+  ['gateway failure', publishReplies(), 502],
+  ['lost response', initialReplies(), 'disconnect'],
+]) {
+  test(`${action} never retries a write or forces an update`, async (t) => {
+    replies[replies.length - 1] = status;
+    const { pages, requests } = await setup(t, replies);
+    await assert.rejects(
+      pages.publish(),
+      status === 'disconnect' ? /connection failed/ : { code: status }
+    );
+    assert.equal(requests.length, replies.length);
+    assert.equal(requests.at(-1).method, replies.length === 7 ? 'POST' : 'PATCH');
+    assert.ok(!requests.at(-1).body.force);
+  });
+}
+
+test('unsafe API settings and invalid targets fail locally', async (t) => {
+  const { config, requests } = await setup(t, []);
+  for (const api of [
+    { host: 'enterprise.test' },
+    { host: 'user@host' },
+    { port: 99999 },
+    { proxy: 'private-input' },
+    { pathPrefix: '/../api' },
+    { timeout: 2147483648 },
+  ]) {
+    await assert.rejects(
+      new GithubPages({ ...config, api: { ...config.api, ...api } }).publish(),
+      /API|timeout/
+    );
+  }
+  for (const change of [
+    { repo: '..' },
+    { user: 'owner/site' },
+    { ref: 'tags/pages' },
+    { ref: 'heads/../x' },
+    { ref: 'heads/x.lock' },
+    { ref: 'heads/a//b' },
+  ]) {
+    await assert.rejects(
+      new GithubPages({ ...config, remote: { ...config.remote, ...change } }).publish(),
+      /valid/
+    );
+  }
+  config.auth.token = 'invalid token';
+  await assert.rejects(new GithubPages(config).publish(), /GH_TOKEN/);
+  assert.deepEqual(requests, []);
 });

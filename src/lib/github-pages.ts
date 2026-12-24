@@ -1,7 +1,6 @@
+import { branchPath, GitHubApi, GitHubError } from './github-api';
 import { type GitTree, hashSite, planTree, uploadBlobs } from './github-tree';
 import { discoverSite } from './site-files';
-
-const GitHubApi = require('github');
 
 declare namespace GithubPages {
   interface Config {
@@ -14,7 +13,7 @@ declare namespace GithubPages {
       protocol?: string;
       host?: string;
       port?: number;
-      proxy?: string | false;
+      proxy?: false;
       pathPrefix?: string;
       timeout?: number;
     };
@@ -40,14 +39,54 @@ declare namespace GithubPages {
   }
 }
 
-interface GitResponses {
-  getReference: GithubPages.Result;
-  getCommit: { tree: { sha: string } };
-  getTree: GitTree;
-  createBlob: { sha: string };
-  createTree: { sha: string };
-  createCommit: { sha: string };
-  updateReference: GithubPages.Result;
+function objectId(value: { sha: string }) {
+  if (typeof value?.sha !== 'string' || !/^[a-f0-9]{40}$/.test(value.sha))
+    throw new GitHubError('Invalid GitHub object ID.');
+  return value.sha;
+}
+
+function reference(value: GithubPages.Result, ref: string, expected?: string) {
+  if (value?.ref !== `refs/${ref}`) throw new GitHubError('Unexpected GitHub branch response.');
+  const sha = objectId(value.object);
+  if (expected && sha !== expected) throw new GitHubError('Check the updated GitHub branch tip.');
+  return { ref: value.ref, object: { sha } };
+}
+
+async function readBranch(api: GitHubApi) {
+  const repo = await api.request<{ default_branch: string }>('GET', '');
+  if (!repo?.default_branch || typeof repo.default_branch !== 'string')
+    throw new GitHubError('Check repository access and initialize the default branch.');
+  const primary = `heads/${repo.default_branch}`;
+  if (api.ref.toLowerCase() === primary.toLowerCase())
+    throw new GitHubError('Choose a dedicated publishing branch. The default branch is protected.');
+  async function read(ref: string) {
+    return reference(await api.request('GET', `/git/ref/${branchPath(ref)}`), ref);
+  }
+  let head: GithubPages.Result;
+  try {
+    head = await read(api.ref);
+  } catch (error) {
+    if (!(error instanceof GitHubError) || error.code !== 404) throw error;
+    // Repo metadata can be readable even when Git objects are inaccessible.
+    try {
+      await read(primary);
+    } catch (cause) {
+      if (cause instanceof GitHubError && cause.code === 404)
+        throw new GitHubError(
+          'GitHub HTTP 404. Initialize the default branch and check contents access.',
+          404
+        );
+      throw cause;
+    }
+    return undefined;
+  }
+  const commit = await api.request<{ tree: { sha: string } }>(
+    'GET',
+    `/git/commits/${head.object.sha}`
+  );
+  const base = objectId(commit?.tree);
+  const remote = await api.request<GitTree>('GET', `/git/trees/${base}?recursive=true`);
+  return { head, base, remote };
 }
 
 class GithubPages {
@@ -63,54 +102,60 @@ class GithubPages {
   };
   declare static objectMerge: (...values: (object | undefined)[]) => Record<string, unknown>;
 
-  private readonly api;
-  constructor(readonly config: GithubPages.Config) {
-    this.api = new GitHubApi(config.api);
-  }
-
-  private runApi<K extends keyof GitResponses>(
-    method: K,
-    params: object
-  ): Promise<GitResponses[K]> {
-    const { user, repo } = this.config.remote;
-    return new Promise((resolve, reject) => {
-      this.api.gitdata[method]({ user, repo, ...params }, (err: unknown, data: GitResponses[K]) => {
-        if (err) reject(err);
-        else resolve(data);
-      });
-    });
-  }
+  constructor(readonly config: GithubPages.Config) {}
 
   async publish(): Promise<GithubPages.Result> {
+    const api = new GitHubApi(this.config);
+    const { message, author } = structuredClone(this.config.commit);
     const site = await discoverSite(this.config.src);
     const files = await hashSite(site.files);
-    this.api.authenticate(this.config.auth);
-    const { ref } = this.config.remote;
-    const head = await this.runApi('getReference', { ref });
-    const parent = head.object.sha;
-    const { tree: base } = await this.runApi('getCommit', { sha: parent });
-    const remote = await this.runApi('getTree', { sha: base.sha, recursive: true });
-    const plan = planTree(files, base.sha, remote);
+    const previous = await readBranch(api);
+    const plan = planTree(files, previous);
     await site.verify();
-    if (!plan.changed) return { ...head, unchanged: true };
+    if (previous && !plan.changed) return { ...previous.head, unchanged: true };
 
-    await uploadBlobs(plan.uploads, async (content) => {
-      const blob = await this.runApi('createBlob', { content, encoding: 'base64' });
-      return blob.sha;
-    });
+    await uploadBlobs(plan.uploads, async (content) =>
+      objectId(await api.request('POST', '/git/blobs', { content, encoding: 'base64' }))
+    );
 
     await site.verify();
-    // The current publisher manages the whole branch. Keep its history even on removals.
-    const tree = await this.runApi('createTree', { tree: plan.tree });
-    if (tree.sha === base.sha) return { ...head, unchanged: true };
-    const { message, author } = this.config.commit;
-    const commit = await this.runApi('createCommit', {
-      message,
-      author,
-      tree: tree.sha,
-      parents: [parent],
-    });
-    return this.runApi('updateReference', { ref, sha: commit.sha, force: false });
+    const tree = objectId(await api.request('POST', '/git/trees', { tree: plan.tree }));
+    if (previous && tree === previous.base) return { ...previous.head, unchanged: true };
+    const sha = objectId(
+      await api.request('POST', '/git/commits', {
+        message,
+        author,
+        tree,
+        parents: previous ? [previous.head.object.sha] : [],
+      })
+    );
+    // Creation must fail if a concurrent publisher already claimed the name.
+    if (previous) {
+      const result = await api.request<GithubPages.Result>(
+        'PATCH',
+        `/git/refs/${branchPath(api.ref)}`,
+        {
+          sha,
+          force: false,
+        }
+      );
+      return reference(result, api.ref, sha);
+    }
+    try {
+      const result = await api.request<GithubPages.Result>('POST', '/git/refs', {
+        ref: `refs/${api.ref}`,
+        sha,
+      });
+      return reference(result, api.ref, sha);
+    } catch (error) {
+      if (error instanceof GitHubError && (error.code === 409 || error.code === 422)) {
+        throw new GitHubError(
+          `GitHub HTTP ${error.code}. Branch creation failed. Check if another publisher created it or branch rules blocked it.`,
+          error.code
+        );
+      }
+      throw error;
+    }
   }
 }
 

@@ -7,7 +7,7 @@ Publish a prebuilt directory to a GitHub Pages branch from your terminal,
 an external CI runner or Node.js. The tool uses the GitHub API directly.
 Your build directory needs no Git installation, checkout or package.json.
 
-**Use a dedicated branch that already exists.** Each changed build replaces
+**Use a dedicated publishing branch.** Each changed build replaces
 its entire contents. A file missing from your build disappears from the
 new revision, including `CNAME` and `.nojekyll`. Include any files you want
 to keep. The previous revision stays in Git history. You can revert the
@@ -38,9 +38,22 @@ The last command writes to the repository. To serve that branch, check
 
 ## Unreleased v4 changes
 
-The development build requires Node.js 22 or later. It compares paths, file
+The development build requires Node.js 22 or later. To publish for the
+first time, initialize the destination repository with a commit and give
+your token **Contents: Read and write** access to that repository. Use a
+trusted build and keep the token in your terminal environment or CI secret
+store. Run the built CLI with `node build/bin/github-pages.js ./dist --repo owner/site`.
+
+The publisher reads repository metadata and refuses to target the default
+branch. If `gh-pages` is missing, it verifies that it can read the default
+branch, creates a root commit containing only the build and creates the
+new branch. A competing creation or a branch rule can block this step.
+Check Settings → Pages and select the publishing branch and root folder
+if needed. The CLI leaves repository settings alone.
+
+For existing branches, v4 compares paths, file
 modes and file contents with the current branch. An identical build makes
-three read requests and no writes.
+four read requests under normal conditions and no writes.
 The CLI reports `unchanged` and exits successfully. The Node API returns the
 current ref with `unchanged: true`.
 
@@ -55,8 +68,7 @@ directories before connecting. Invalid arguments produce a nonzero exit
 and a message on stderr. An explicit malformed `--repo` or `parseConfig`
 repository option can no longer select the repository in package.json.
 
-Preview, subdirectory publishing and automatic branch creation are
-unavailable in this build. The CLI rejects `--dry-run` and `--dest`.
+Preview and subdirectory publishing are unavailable in this build. The CLI rejects `--dry-run` and `--dest`.
 
 TypeScript declarations cover the constructor, `publish()`, `parseConfig`
 and `objectMerge`. Code that called the old instance helpers for authentication,
@@ -114,8 +126,27 @@ The CLI reads the `github-pages` section of the nearest `package.json`.
 ```
 
 Defined CLI values override package settings, which override defaults.
-A stored token overrides `GH_TOKEN`. Keep credentials out of JSON and
-command arguments.
+Keep credentials out of JSON and command arguments. In npm 3.0.2 a stored
+token overrides `GH_TOKEN`. In v4 an explicit token takes precedence,
+followed by `GH_TOKEN` at the time of parsing and finally a legacy stored
+token. The CLI ignores `GITHUB_TOKEN`.
+
+### Enterprise and transport changes in v4
+
+Move custom endpoint settings out of package.json. Supply a trusted host
+and prefix explicitly, for example `--api-host github.example.org --api-path /api/v3`
+or the Node options `apiHost` and `apiPath`. The host may include a port.
+Only HTTPS is allowed except for local HTTP tests on `127.0.0.1`. The
+publisher rejects redirects, package endpoint overrides and legacy proxy
+settings. The legacy API version option accepts only `3.0.0` and uses the
+server's default REST version.
+
+The timeout applies per request and defaults to 5000 milliseconds.
+A failed connection or HTTP 502, 503 or 504 can trigger one additional
+read. The client stops on a timeout or a Retry-After response. It never
+retries writes. If a connection fails during an update, check the remote
+branch before rerunning. A rejected ref write can leave unreferenced Git
+objects.
 
 ## Node API
 
@@ -138,10 +169,11 @@ async function publishSite() {
 }
 ```
 
-Calling `publishSite()` publishes the directory and resolves to the GitHub
-ref response. The parser also exposes `parseConfig.default` and
-`parseConfig.isValid(config)`. The defaults can contain your environment token.
-Avoid logging them.
+Calling `publishSite()` publishes the directory. In v4 it resolves to
+`{ ref, object: { sha } }` with an additional `unchanged: true` for a no-op.
+The old client's `meta` field is gone. HTTP failures expose a numeric
+`error.code`. The parser also exposes `parseConfig.default` and
+`parseConfig.isValid(config)`. Treat resolved configurations as secrets.
 
 ## Development
 

@@ -40,7 +40,6 @@
   },
   "homepage": "https://github.com/cantidio/node-github-pages#readme",
   "dependencies": {
-    "github": "^0.2.4",
     "ls-all": "^2.0.0",
     "pkg-conf": "^1.1.1"
   },

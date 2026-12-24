@@ -2,12 +2,14 @@
 const { parseArgs } = require('node:util');
 const { version } = require('../../package.json');
 const GithubPages = require('../lib');
+const { GitHubError } = require('../lib/github-api');
 const { SiteError } = require('../lib/site-files');
 
 const help = `Usage
   github-pages [options] [src]
 
-Publish the contents of one directory to an existing, dedicated branch.
+Publish the contents of one directory to a dedicated branch, creating it if missing.
+Initialize the repository first. The default branch is blocked.
 Files absent from the directory are removed. Preview is unavailable.
 
 Options
@@ -67,6 +69,7 @@ function argumentsForPublish() {
     flags[key] = token.value;
   }
   if (flags.apiTimeout !== undefined) {
+    if (!/^\d+$/.test(flags.apiTimeout)) fail('Specify decimal milliseconds for --api-timeout.');
     flags.apiTimeout = Number(flags.apiTimeout);
     if (!Number.isSafeInteger(flags.apiTimeout) || flags.apiTimeout < 1) {
       fail('Specify a positive integer for --api-timeout.');
@@ -83,20 +86,30 @@ try {
   fail('Unknown option or missing option value.');
 }
 
-const config = GithubPages.parseConfig(input.flags, input.src);
+let config;
+try {
+  config = GithubPages.parseConfig(input.flags, input.src);
+} catch {
+  fail('Check the package configuration.');
+}
 if (!config) {
-  fail('Check the source, --repo owner/site and GH_TOKEN.');
+  fail(
+    'Check the source, --repo owner/site and GH_TOKEN. Supply custom API endpoints outside package.json.'
+  );
 }
 
 const ghpages = new GithubPages(config);
 console.log('GithubPages:run.');
-console.log(`GithubPages:publish ${config.remote.ref}`);
 ghpages
   .publish()
   .then((res) => {
     console.log(res.unchanged ? 'GithubPages:unchanged' : 'GithubPages:done');
   })
   .catch((error) => {
+    if (error instanceof GitHubError) {
+      console.error('GithubPages:publish failed.', error.message);
+      process.exit(1);
+    }
     if (error instanceof SiteError) fail(`${error.message}.`);
     if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EIO', 'ELOOP'].includes(error.code)) {
       fail('Check that the source directory and all its files exist and are readable.');

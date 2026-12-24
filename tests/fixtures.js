@@ -29,7 +29,7 @@ async function github(t, replies, token = 'fixture-token') {
     requests.push({
       method: req.method,
       url: req.url,
-      authenticated: req.headers.authorization === `token ${token}`,
+      authenticated: req.headers.authorization === `Bearer ${token}`,
       body: json ? JSON.parse(json) : undefined,
     });
     if (reply === 'blob') {
@@ -38,9 +38,14 @@ async function github(t, replies, token = 'fixture-token') {
       res.end(JSON.stringify({ sha: blobId(bytes) }));
       return;
     }
+    if (reply === 'disconnect') return req.socket.destroy();
+    if (reply === 'timeout') return;
+    if (reply === 'invalid') return res.end('private-input');
+    if (reply === 302) res.setHeader('Location', '/private-input');
+    if (reply === 503) res.setHeader('Retry-After', '30');
     const error = typeof reply === 'number';
     res.writeHead(error ? reply : 200, { 'Content-Type': 'application/json', Connection: 'close' });
-    res.end(JSON.stringify(error ? { message: 'Fixture failure' } : reply));
+    res.end(JSON.stringify(error ? { message: 'private-input' } : reply));
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -49,7 +54,7 @@ async function github(t, replies, token = 'fixture-token') {
   return {
     requests,
     api: { protocol: 'http', host: '127.0.0.1', port, proxy: false, version: '3.0.0' },
-    proxy: `http://127.0.0.1:${port}`,
+    host: ['--api-protocol', 'http', '--api-host', `127.0.0.1:${port}`],
   };
 }
 
@@ -60,16 +65,43 @@ function blobId(data) {
     .digest('hex');
 }
 
-function publishReplies(count = 1, tree = []) {
+const repo = { default_branch: 'main' };
+const ids = Object.fromEntries(
+  ['parent', 'oldTree', 'newTree', 'newCommit', 'nextTree', 'nextCommit'].map((key, i) => [
+    key,
+    String(i + 1).repeat(40),
+  ])
+);
+
+function publishReplies(count = 1, tree = [], ref = 'heads/gh-pages') {
   return [
-    { ref: 'refs/heads/gh-pages', object: { sha: 'parent' } },
-    { tree: { sha: 'old-tree' } },
-    { sha: 'old-tree', tree, truncated: false },
+    repo,
+    { ref: `refs/${ref}`, object: { sha: ids.parent } },
+    { tree: { sha: ids.oldTree } },
+    { sha: ids.oldTree, tree, truncated: false },
     ...Array(count).fill('blob'),
-    { sha: 'new-tree' },
-    { sha: 'new-commit' },
-    { ref: 'refs/heads/gh-pages', object: { sha: 'new-commit' } },
+    { sha: ids.newTree },
+    { sha: ids.newCommit },
+    { ref: `refs/${ref}`, object: { sha: ids.newCommit } },
   ];
 }
 
-module.exports = { GithubPages, cli, directory, github, publishReplies, blobId };
+function initialReplies(ref = 'heads/gh-pages') {
+  return [
+    repo,
+    404,
+    { ref: 'refs/heads/main', object: { sha: ids.parent } },
+    ...publishReplies(1, [], ref).slice(4),
+  ];
+}
+module.exports = {
+  ids,
+  repo,
+  GithubPages,
+  cli,
+  directory,
+  github,
+  initialReplies,
+  publishReplies,
+  blobId,
+};

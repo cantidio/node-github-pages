@@ -49,9 +49,14 @@ creates one commit with the previous tip as its parent and requests a
 fast-forward update. A competing update can cause a failure. Check the
 branch before retrying.
 
-An empty source or a truncated remote tree stops the operation. The CLI now
-rejects `--dry-run` before connecting. Preview, subdirectory publishing and
-automatic branch creation are unavailable in this build.
+An empty source or a truncated remote tree stops the operation. The CLI
+rejects unknown flags, repeated options, empty values and multiple source
+directories before connecting. Invalid arguments produce a nonzero exit
+and a message on stderr. An explicit malformed `--repo` or `parseConfig`
+repository option can no longer select the repository in package.json.
+
+Preview, subdirectory publishing and automatic branch creation are
+unavailable in this build. The CLI rejects `--dry-run` and `--dest`.
 
 TypeScript declarations cover the constructor, `publish()`, `parseConfig`
 and `objectMerge`. Code that called the old instance helpers for authentication,

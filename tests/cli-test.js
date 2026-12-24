@@ -6,8 +6,11 @@ const { join } = require('node:path');
 const { test } = require('node:test');
 const { cli, directory, github, publishReplies, blobId } = require('./fixtures');
 
-async function run(t, args, env = {}) {
+async function run(t, args, env = {}, config) {
   const cwd = directory(t);
+  if (config) {
+    writeFileSync(join(cwd, 'package.json'), JSON.stringify({ 'github-pages': config }));
+  }
   mkdirSync(join(cwd, 'dist'));
   writeFileSync(join(cwd, 'dist/index.html'), 'hello');
   const child = spawn(process.execPath, [cli, ...args], {
@@ -33,7 +36,7 @@ async function run(t, args, env = {}) {
   return { code, stdout, stderr };
 }
 
-test('help and version exit zero, missing credentials print usage on stdout and exit one', async (t) => {
+test('help and version exit zero, missing credentials report an error on stderr and exit one', async (t) => {
   const help = await run(t, ['--help']);
   assert.equal(help.code, 0);
   assert.match(help.stdout, /-r, --repo/);
@@ -47,24 +50,41 @@ test('help and version exit zero, missing credentials print usage on stdout and 
   });
   assert.equal(requests.length, 0);
   assert.equal(missing.code, 1);
-  assert.match(missing.stdout, /Please provide the user, repo and token/);
-  assert.equal(missing.stderr, '');
+  assert.match(missing.stderr, /GH_TOKEN/);
+  assert.equal(missing.stdout, '');
 });
 
 // The legacy client accepts a proxy but the CLI has no API port flag.
 // Route all requests to the loopback fake and use a reserved .invalid hostname.
 const host = ['--api-host', 'pages.invalid'];
 
-test('unsupported --dry-run fails before connecting', async (t) => {
-  const { proxy, requests } = await github(t, []);
-  const result = await run(t, ['./dist', '--repo', 'owner/site', ...host, '--dry-run'], {
-    GH_TOKEN: 'fixture-token',
-    HTTPS_PROXY: proxy,
+for (const [label, args, src = './dist'] of [
+  ['unsupported --dry-run', ['--dry-run']],
+  ['unsupported destination', ['--dest', 'docs']],
+  ['misspelled preview', ['--dry-rnu']],
+  ['unknown option containing a secret', ['--bad=private-input']],
+  ['missing repository value', ['--repo']],
+  ['invalid repository', ['--repo', 'malformed']],
+  ['multiple repositories', ['-r', 'one/site', '--repo', 'another/site']],
+  ['multiple sources', ['./other']],
+  ['empty source', [], ''],
+  ['empty branch', ['--remote-ref=']],
+  ['invalid timeout', ['--api-timeout', 'no']],
+]) {
+  test(`${label} fails before connecting even with a configured target`, async (t) => {
+    const { proxy, requests } = await github(t, publishReplies());
+    const result = await run(
+      t,
+      [src, ...host, ...args],
+      { GH_TOKEN: 'fixture-token', HTTPS_PROXY: proxy },
+      { src: './dist', remote: { user: 'default-owner', repo: 'default-site' } }
+    );
+    assert.equal(requests.length, 0);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /No files were published/);
+    assert.doesNotMatch(result.stderr + result.stdout, /fixture-token|private-input/);
   });
-  assert.equal(result.code, 1);
-  assert.match(result.stderr, /No files were published/);
-  assert.equal(requests.length, 0);
-});
+}
 
 test('unchanged artifact exits zero with no writes', async (t) => {
   const tree = [{ type: 'blob', mode: '100644', path: 'index.html', sha: blobId('hello') }];

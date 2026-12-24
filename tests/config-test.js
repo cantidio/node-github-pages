@@ -99,8 +99,10 @@ test('flags override the nearest package, which overrides defaults and GH_TOKEN'
     auth: { type: 'token', token: 'flag-token' },
     commit: { message: 'update', author: { name: 'Site Builder', email: 'build@example.org' } },
   });
-  // Invalid overrides silently fall back in v3, including a mistyped target.
-  assert.deepEqual(parseConfig({ repo: 'bad', commitAuthor: 'bad' }, ''), fromFile);
+  // A malformed explicit repo must never select the configured repository.
+  for (const repo of ['bad', '', 'a/..', 'a/b/c', 'a/invalid name', true, ['one/site']]) {
+    assert.equal(parseConfig({ repo }), null);
+  }
 });
 
 test('incomplete input returns null and isValid may return a non-boolean falsy value', (t) => {

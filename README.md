@@ -14,7 +14,7 @@ to keep. The previous revision stays in Git history. You can revert the
 publishing commit to restore it.
 
 Use a trusted working directory and check your output for links, Git metadata
-and sensitive files. The current file scanner follows symlinks. A successful
+and sensitive files. The npm release 3.0.2 follows symlinks. A successful
 branch update does not verify a live Pages site.
 
 ## Local publishing with v3
@@ -49,7 +49,7 @@ creates one commit with the previous tip as its parent and requests a
 fast-forward update. A competing update can cause a failure. Check the
 branch before retrying.
 
-An empty source or a truncated remote tree stops the operation. The CLI
+A truncated remote tree stops the operation. The CLI
 rejects unknown flags, repeated options, empty values and multiple source
 directories before connecting. Invalid arguments produce a nonzero exit
 and a message on stderr. An explicit malformed `--repo` or `parseConfig`
@@ -62,6 +62,26 @@ TypeScript declarations cover the constructor, `publish()`, `parseConfig`
 and `objectMerge`. Code that called the old instance helpers for authentication,
 file reads, Git objects or ref updates directly must move to `publish()`.
 The internal request and file listing methods have also changed.
+
+### Preparing a v4 build directory
+
+Use a dedicated output directory and finish writing it before publishing.
+The CLI and Node API scan and read the local files before contacting GitHub.
+A missing, empty or unreadable directory stops the publish.
+
+- Supply a real directory as the root. The scanner rejects symlinks,
+  junctions, sockets, pipes and other special files anywhere in the site.
+  It stops the entire operation because skipping a file could remove its
+  deployed copy.
+- Keep credentials out of the output. Ordinary dotfiles and directories
+  such as `.nojekyll` and `.well-known` are included, as is `CNAME`.
+  Git metadata under `.git` is rejected.
+- Names keep their original spelling. Paths that collide after Unicode
+  normalization or lowercasing are rejected, as are literal backslashes
+  in POSIX filenames. Windows path separators become forward slashes.
+- The publisher checks file identities and metadata again before writing
+  the tree. Use a stable, trusted directory throughout the operation.
+  These checks cannot provide an atomic filesystem snapshot.
 
 ## Configuration
 

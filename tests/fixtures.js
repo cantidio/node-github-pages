@@ -24,7 +24,8 @@ async function github(t, replies, token = 'fixture-token') {
   const server = createServer(async (req, res) => {
     let json = '';
     for await (const chunk of req.setEncoding('utf8')) json += chunk;
-    const reply = replies[requests.length] ?? 500;
+    const next = replies[requests.length] ?? 500;
+    const reply = typeof next === 'function' ? next() : next;
     requests.push({
       method: req.method,
       url: req.url,

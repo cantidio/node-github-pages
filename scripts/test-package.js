@@ -28,6 +28,7 @@ try {
     'build/lib/index.js',
     'build/lib/object-merge.js',
     'build/lib/parse-config.js',
+    'build/lib/site-files.js',
     'package.json',
   ]);
   if (process.platform !== 'win32') {
@@ -51,6 +52,10 @@ try {
     '--no-fund',
     `./${pack.filename}`
   );
+  const deps = JSON.parse(run(npm, 'ls', '--all', '--json', 'ls-all', 'tree-flatten'));
+  const scanner = deps.dependencies['github-pages'].dependencies['ls-all'];
+  assert.match(scanner.version, /^2\./);
+  assert.ok(scanner.dependencies['tree-flatten'].version);
   const bin = join(cwd, 'node_modules/github-pages', pkg.bin['github-pages']);
   assert.match(readFileSync(bin, 'utf8'), /^#!\/usr\/bin\/env node\n/);
   if (process.platform !== 'win32') assert.ok(statSync(bin).mode & 0o111);

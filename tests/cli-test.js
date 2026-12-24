@@ -12,6 +12,7 @@ async function run(t, args, env = {}, config) {
     writeFileSync(join(cwd, 'package.json'), JSON.stringify({ 'github-pages': config }));
   }
   mkdirSync(join(cwd, 'dist'));
+  mkdirSync(join(cwd, 'empty'));
   writeFileSync(join(cwd, 'dist/index.html'), 'hello');
   const child = spawn(process.execPath, [cli, ...args], {
     cwd,
@@ -186,5 +187,19 @@ for (const [failure, replies] of [
     assert.match(result.stderr, /GithubPages:publish failed/);
     assert.doesNotMatch(result.stdout, /done/);
     assert.equal(requests.length, replies.length);
+  });
+}
+
+for (const src of ['./missing', './empty']) {
+  test(`CLI rejects ${src} before any API request`, async (t) => {
+    const { proxy, requests } = await github(t, publishReplies());
+    const result = await run(t, [src, '--repo', 'owner/site', ...host], {
+      GH_TOKEN: 'fixture-token',
+      HTTPS_PROXY: proxy,
+    });
+    assert.equal(result.code, 1);
+    assert.equal(requests.length, 0);
+    assert.match(result.stderr, src === './empty' ? /empty directory/ : /readable/);
+    assert.doesNotMatch(result.stderr + result.stdout, /fixture-token/);
   });
 }

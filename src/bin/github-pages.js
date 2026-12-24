@@ -2,6 +2,7 @@
 const { parseArgs } = require('node:util');
 const { version } = require('../../package.json');
 const GithubPages = require('../lib');
+const { SiteError } = require('../lib/site-files');
 
 const help = `Usage
   github-pages [options] [src]
@@ -95,7 +96,11 @@ ghpages
   .then((res) => {
     console.log(res.unchanged ? 'GithubPages:unchanged' : 'GithubPages:done');
   })
-  .catch(() => {
+  .catch((error) => {
+    if (error instanceof SiteError) fail(`${error.message}.`);
+    if (['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'EIO', 'ELOOP'].includes(error.code)) {
+      fail('Check that the source directory and all its files exist and are readable.');
+    }
     console.error('GithubPages:publish failed.');
     process.exit(1);
   });

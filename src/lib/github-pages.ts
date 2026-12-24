@@ -1,8 +1,7 @@
-import { relative } from 'node:path';
-import { type GitTree, type LocalFile, planTree, uploadBlobs } from './github-tree';
+import { type GitTree, hashSite, planTree, uploadBlobs } from './github-tree';
+import { discoverSite } from './site-files';
 
 const GitHubApi = require('github');
-const list = require('ls-all');
 
 declare namespace GithubPages {
   interface Config {
@@ -82,29 +81,17 @@ class GithubPages {
     });
   }
 
-  private async listFolderFiles(): Promise<LocalFile[]> {
-    const { src } = this.config;
-    const files: { path: string; mode: { dir: boolean; exec: boolean } }[] = await list([src], {
-      recurse: true,
-      flatten: true,
-    });
-    return files
-      .filter((file) => !file.mode.dir)
-      .map((file) => ({
-        fullPath: file.path,
-        path: relative(src, file.path),
-        mode: file.mode.exec ? '100755' : '100644',
-      }));
-  }
-
   async publish(): Promise<GithubPages.Result> {
+    const site = await discoverSite(this.config.src);
+    const files = await hashSite(site.files);
     this.api.authenticate(this.config.auth);
     const { ref } = this.config.remote;
     const head = await this.runApi('getReference', { ref });
     const parent = head.object.sha;
     const { tree: base } = await this.runApi('getCommit', { sha: parent });
     const remote = await this.runApi('getTree', { sha: base.sha, recursive: true });
-    const plan = await planTree(await this.listFolderFiles(), base.sha, remote);
+    const plan = planTree(files, base.sha, remote);
+    await site.verify();
     if (!plan.changed) return { ...head, unchanged: true };
 
     await uploadBlobs(plan.uploads, async (content) => {
@@ -112,6 +99,7 @@ class GithubPages {
       return blob.sha;
     });
 
+    await site.verify();
     // The current publisher manages the whole branch. Keep its history even on removals.
     const tree = await this.runApi('createTree', { tree: plan.tree });
     if (tree.sha === base.sha) return { ...head, unchanged: true };

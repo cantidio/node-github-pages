@@ -1,12 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { sep } from 'node:path';
-
-export interface LocalFile {
-  path: string;
-  fullPath: string;
-  mode: '100644' | '100755';
-}
+import { readSiteFile, SiteError, type SiteFile } from './site-files';
 
 interface Entry {
   path: string;
@@ -26,11 +19,24 @@ function blobId(bytes: Buffer) {
   return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
 }
 
-export async function planTree(files: LocalFile[], base: string, remote: GitTree) {
+interface HashedFile {
+  file: SiteFile;
+  sha: string;
+}
+
+export async function hashSite(files: SiteFile[]): Promise<HashedFile[]> {
+  const entries = [];
+  for (const file of files) {
+    const sha = blobId(await readSiteFile(file));
+    entries.push({ file, sha });
+  }
+  return entries;
+}
+
+export function planTree(files: HashedFile[], base: string, remote: GitTree) {
   if (remote?.sha !== base || remote.truncated !== false || !Array.isArray(remote.tree)) {
     throw new Error('Cannot compare an incomplete GitHub tree');
   }
-  if (files.length === 0) throw new Error('Refusing to publish an empty directory');
 
   const previous = new Map<string, Entry>();
   const known = new Set<string>();
@@ -50,27 +56,27 @@ export async function planTree(files: LocalFile[], base: string, remote: GitTree
   }
 
   const tree: Entry[] = [];
-  const uploads = new Map<string, string>();
+  const uploads = new Map<string, SiteFile>();
   let changed = previous.size !== files.length;
-  for (const file of files) {
-    const path = file.path.split(sep).join('/');
-    const sha = blobId(await readFile(file.fullPath));
+  for (const { file, sha } of files) {
+    const { path } = file;
+    const mode = file.executable ? '100755' : '100644';
     const before = previous.get(path);
-    if (before?.type !== 'blob' || before.mode !== file.mode || before.sha !== sha) changed = true;
-    tree.push({ path, type: 'blob', mode: file.mode, sha });
-    if (!known.has(sha)) uploads.set(sha, file.fullPath);
+    if (before?.type !== 'blob' || before.mode !== mode || before.sha !== sha) changed = true;
+    tree.push({ path, type: 'blob', mode, sha });
+    if (!known.has(sha)) uploads.set(sha, file);
   }
   return { changed, tree, uploads };
 }
 
 // Keep at most one pending blob in memory. Fail before committing if the input changed.
 export async function uploadBlobs(
-  uploads: Map<string, string>,
+  uploads: Map<string, SiteFile>,
   createBlob: (content: string) => Promise<string>
 ) {
   for (const [sha, file] of uploads) {
-    const bytes = await readFile(file);
-    if (blobId(bytes) !== sha) throw new Error('Source changed during publishing');
+    const bytes = await readSiteFile(file);
+    if (blobId(bytes) !== sha) throw new SiteError('Source changed during publishing');
     if ((await createBlob(bytes.toString('base64'))) !== sha) {
       throw new Error('GitHub returned a different blob ID');
     }

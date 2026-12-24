@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { chmodSync, mkdirSync, statSync, unlinkSync, writeFileSync } = require('node:fs');
-const fs = require('node:fs/promises');
+const fs = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { GithubPages, directory, github, publishReplies, blobId } = require('./fixtures');
@@ -177,18 +177,18 @@ test('partial upload failure leaves the ref untouched', async (t) => {
   assert.deepEqual(sequence(requests), [...reads, 'POST blobs', 'POST blobs']);
 });
 
-test('missing source rejects before any write', async (t) => {
+test('missing source rejects before connecting', async (t) => {
   const { pages, requests, config } = await setup(t, publishReplies());
   config.src = join(config.src, 'missing');
   await assert.rejects(pages.publish(), { code: 'ENOENT' });
-  assert.deepEqual(sequence(requests), reads);
+  assert.deepEqual(requests, []);
 });
 
-test('empty source rejects before any write', async (t) => {
+test('empty source rejects before connecting', async (t) => {
   const { pages, requests, config } = await setup(t, publishReplies());
   unlinkSync(join(config.src, 'index.html'));
   await assert.rejects(pages.publish(), /empty directory/);
-  assert.deepEqual(sequence(requests), reads);
+  assert.deepEqual(requests, []);
 });
 
 test('truncated remote tree cannot trigger a replacement', async (t) => {
@@ -228,19 +228,179 @@ test('a matching tree ID from GitHub suppresses the commit and ref update', asyn
   assert.deepEqual(sequence(requests), [...reads, 'POST blobs', 'POST trees']);
 });
 
-test('a file changed after comparison cannot be uploaded under the earlier ID', async (t) => {
-  const { pages, requests, config } = await setup(t, publishReplies());
-  const readFile = fs.readFile;
-  t.mock.method(
-    fs,
-    'readFile',
-    async (path) => {
-      const bytes = await readFile(path);
+const windows = process.platform === 'win32';
+
+test('file supplied as source fails before connecting', async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  config.src = join(config.src, 'index.html');
+  await assert.rejects(pages.publish(), /directory/);
+  assert.deepEqual(requests, []);
+});
+
+test('reject a linked root even with a trailing separator', async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  const root = join(directory(t), 'link');
+  fs.symlinkSync(config.src, root, windows ? 'junction' : 'dir');
+  config.src = `${root}/.`;
+  await assert.rejects(pages.publish(), /directory/);
+  assert.deepEqual(requests, []);
+});
+
+for (const kind of ['loop', 'outside directory', 'external file', 'broken file']) {
+  const file = kind.endsWith('file');
+  test(`reject a ${kind} link before connecting`, { skip: windows && file }, async (t) => {
+    const { pages, requests, config } = await setup(t, []);
+    const outside = directory(t);
+    writeFileSync(join(outside, 'secret'), 'private');
+    const target =
+      kind === 'loop'
+        ? config.src
+        : file
+          ? join(outside, kind === 'external file' ? 'secret' : 'missing')
+          : outside;
+    fs.symlinkSync(target, join(config.src, 'link'), windows ? 'junction' : file ? 'file' : 'dir');
+    await assert.rejects(pages.publish(), /link/);
+    assert.deepEqual(requests, []);
+  });
+}
+
+test('reject a Unix domain socket before reading any content', { skip: windows }, async (t) => {
+  const { createServer } = require('node:net');
+  const { once } = require('node:events');
+  const { pages, requests, config } = await setup(t, []);
+  const server = createServer();
+  server.listen(join(config.src, 's'));
+  await once(server, 'listening');
+  try {
+    await assert.rejects(pages.publish(), /special file/);
+    assert.deepEqual(requests, []);
+  } finally {
+    server.close();
+  }
+});
+
+test('reject a FIFO without opening it', { skip: windows }, async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  require('node:child_process').execFileSync('mkfifo', [join(config.src, 'pipe')]);
+  await assert.rejects(pages.publish(), /special file/);
+  assert.deepEqual(requests, []);
+});
+
+test('reject nested Git metadata but keep ordinary dotfiles', async (t) => {
+  const { pages, requests, config } = await setup(t, publishReplies(3));
+  const wellKnown = join(config.src, '.well-known');
+  mkdirSync(wellKnown);
+  writeFileSync(join(wellKnown, 'example'), 'proof');
+  writeFileSync(join(config.src, 'CNAME'), 'site.example');
+  const gitFile = join(wellKnown, '.GiT');
+  writeFileSync(gitFile, 'private');
+  await assert.rejects(pages.publish(), /Git metadata/);
+  assert.deepEqual(requests, []);
+  unlinkSync(gitFile);
+  await pages.publish();
+  assert.deepEqual(requests[6].body.tree.map((row) => row.path).sort(), [
+    '.well-known/example',
+    'CNAME',
+    'index.html',
+  ]);
+});
+
+test('refuse a directory inside Git metadata', async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  config.src = join(config.src, '.git', 'objects');
+  mkdirSync(config.src, { recursive: true });
+  await assert.rejects(pages.publish(), /Git metadata/);
+  assert.deepEqual(requests, []);
+});
+
+test('reject a literal backslash in a POSIX filename', { skip: windows }, async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  writeFileSync(join(config.src, 'dir\\name'), 'test');
+  await assert.rejects(pages.publish(), /Unsafe site path/);
+  assert.deepEqual(requests, []);
+});
+
+for (const code of ['EACCES', 'EIO']) {
+  test(`interrupted nested directory scan (${code}) prevents cleanup`, async (t) => {
+    const { pages, requests, config } = await setup(t, publishReplies());
+    mkdirSync(join(config.src, 'assets'));
+    const read = fs.readdir;
+    t.mock.method(fs, 'readdir', (path, cb) => {
+      if (path.endsWith('assets')) return cb(Object.assign(new Error('scan failed'), { code }));
+      return read(path, cb);
+    });
+    await assert.rejects(pages.publish(), { code });
+    assert.deepEqual(requests, []);
+  });
+}
+
+for (const [label, names] of [
+  ['identical', ['index.html', 'index.html']],
+  ['case-only', ['index.html', 'INDEX.HTML']],
+  ['Unicode normalization', ['café', 'cafe\u0301']],
+]) {
+  test(`reject ${label} path collisions on every filesystem`, async (t) => {
+    const { pages, requests, config } = await setup(t, []);
+    for (const name of names) writeFileSync(join(config.src, name), 'home');
+    // Some filesystems coalesce these names, so supply both in the directory listing.
+    t.mock.method(fs, 'readdir', (_, cb) => cb(null, names));
+    await assert.rejects(pages.publish(), /Ambiguous/);
+    assert.deepEqual(requests, []);
+  });
+}
+
+test('a blank programmatic source never selects the current directory', async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  config.src = '';
+  await assert.rejects(pages.publish(), /Missing source/);
+  assert.deepEqual(requests, []);
+});
+
+for (const [stage, label] of [
+  [2, 'during comparison'],
+  [3, 'during upload'],
+]) {
+  test(`a file edited ${label} aborts before the tree is written`, async (t) => {
+    const replies = publishReplies();
+    const response = replies[stage];
+    const { pages, requests, config } = await setup(t, replies);
+    replies[stage] = () => {
       writeFileSync(join(config.src, 'index.html'), 'edited during publishing');
-      return bytes;
-    },
-    { times: 1 }
+      return response;
+    };
+    await assert.rejects(pages.publish(), /Source changed/);
+    assert.deepEqual(sequence(requests), steps.slice(0, stage + 1));
+  });
+}
+
+test('replacing a parent directory with a link aborts before reading the target', async (t) => {
+  const { pages, requests, config } = await setup(t, []);
+  const folder = join(config.src, 'assets');
+  const other = directory(t);
+  mkdirSync(folder);
+  writeFileSync(join(folder, 'data'), 'local');
+  writeFileSync(join(other, 'data'), 'outside');
+  const fsp = require('node:fs/promises');
+  const realpath = fsp.realpath;
+  t.mock.method(fsp, 'realpath', async (path) => {
+    if (path.endsWith('data')) {
+      fs.renameSync(folder, join(config.src, 'moved'));
+      fs.symlinkSync(other, folder, windows ? 'junction' : 'dir');
+    }
+    return realpath(path);
+  });
+  await assert.rejects(pages.publish(), /Source path changed/);
+  assert.deepEqual(requests, []);
+});
+
+test('a wide site with duplicate binary assets uploads one blob', async (t) => {
+  const { pages, requests, config } = await setup(
+    t,
+    publishReplies(1, [entry('index.html', 'home')])
   );
-  await assert.rejects(pages.publish(), /Source changed/);
-  assert.deepEqual(sequence(requests), reads);
+  for (let i = 0; i < 512; i++)
+    writeFileSync(join(config.src, `asset-${i}.bin`), Buffer.from([0, 255]));
+  await pages.publish();
+  assert.deepEqual(sequence(requests), steps);
+  assert.equal(requests[4].body.tree.length, 513);
 });

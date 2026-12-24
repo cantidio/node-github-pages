@@ -7,7 +7,7 @@
       "package.json",
       "tsconfig.json",
       "src/lib/*.ts",
-      "src/lib/parse-config.js",
+      "src/lib/*.js",
       "src/bin/github-pages.js"
     ]
   },

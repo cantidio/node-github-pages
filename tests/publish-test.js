@@ -149,7 +149,7 @@ test('a second changed build descends from the first and uses its own author', a
 test('reuse matching bytes across paths, including duplicates and nested assets', async (t) => {
   const old = [
     entry('index.html', 'old'),
-    { type: 'tree', path: 'assets', sha: 'dir', mode: '040000' },
+    { type: 'tree', path: 'assets', sha: ids.oldTree, mode: '040000' },
     entry('assets/saved', 'home'),
   ];
   const { pages, requests, config } = await setup(t, publishReplies(1, old));
@@ -160,7 +160,7 @@ test('reuse matching bytes across paths, including duplicates and nested assets'
   await pages.publish();
   assert.deepEqual(sequence(requests), steps);
   assert.equal(requests[4].body.content, Buffer.from('new').toString('base64'));
-  assert.equal(requests[5].body.tree.length, 4);
+  assert.equal(requests[5].body.tree.length, 3);
 });
 
 for (const [reason, tree] of [
@@ -170,9 +170,12 @@ for (const [reason, tree] of [
 ]) {
   test(`${reason} creates a commit even with no new blobs`, async (t) => {
     const { pages, requests } = await setup(t, publishReplies(0, tree));
+    pages.config.cleanRoot = true;
     await pages.publish();
     assert.deepEqual(sequence(requests), [...reads, ...writes]);
-    assert.deepEqual(requests[4].body, { tree: [entry('index.html', 'home')] });
+    const changes = reason === 'removal' ? [] : [entry('index.html', 'home')];
+    if (reason !== 'mode change') changes.push({ ...tree.at(-1), sha: null });
+    assert.deepEqual(requests[4].body, { base_tree: ids.oldTree, tree: changes });
   });
 }
 
@@ -430,7 +433,7 @@ test('a wide site with duplicate binary assets uploads one blob', async (t) => {
     writeFileSync(join(config.src, `asset-${i}.bin`), Buffer.from([0, 255]));
   await pages.publish();
   assert.deepEqual(sequence(requests), steps);
-  assert.equal(requests[5].body.tree.length, 513);
+  assert.equal(requests[5].body.tree.length, 512);
 });
 
 test('#16 first publish creates an independent site history, then an identical run only reads', async (t) => {
@@ -556,4 +559,180 @@ test('unsafe API settings and invalid targets fail locally', async (t) => {
   config.auth.token = 'invalid token';
   await assert.rejects(new GithubPages(config).publish(), /GH_TOKEN/);
   assert.deepEqual(requests, []);
+});
+
+test('#9 scoped cleanup deletes stale descendants and leaves prefix siblings and metadata inherited', async (t) => {
+  const old = entry('docs/v4/assets/stale', 'old', '100755');
+  const siblings = [
+    'docs/v40/file',
+    'docs/v3/index.html',
+    'docs/index.html',
+    'CNAME',
+    '.nojekyll',
+  ].map((path) => entry(path, 'sibling'));
+  const { pages, config, requests } = await setup(t, publishReplies(1, [old, ...siblings]));
+  config.dest = 'docs/v4';
+  await pages.publish();
+  assert.deepEqual(sequence(requests), steps);
+  assert.deepEqual(requests[5].body, {
+    base_tree: ids.oldTree,
+    tree: [entry('docs/v4/index.html', 'home'), { ...old, sha: null }],
+  });
+});
+
+test('unmanaged files never turn a matching build into a write', async (t) => {
+  for (const dest of [undefined, 'docs']) {
+    const path = dest ? 'docs/index.html' : 'index.html';
+    const { pages, config, requests } = await setup(
+      t,
+      publishReplies(0, [entry(path, 'home'), entry('other', 'sibling')])
+    );
+    config.dest = dest;
+    assert.equal((await pages.publish()).unchanged, true);
+    assert.deepEqual(sequence(requests), reads);
+  }
+});
+
+test('root cleanup retains absent site metadata and honors an explicit replacement', async (t) => {
+  const stale = entry('old/index', 'obsolete');
+  const { pages, config, requests } = await setup(
+    t,
+    publishReplies(1, [
+      entry('index.html', 'home'),
+      entry('CNAME', 'old.example'),
+      entry('.nojekyll', ''),
+      stale,
+    ])
+  );
+  config.cleanRoot = true;
+  writeFileSync(join(config.src, 'CNAME'), 'new.example');
+  await pages.publish();
+  assert.deepEqual(requests[5].body, {
+    base_tree: ids.oldTree,
+    tree: [entry('CNAME', 'new.example'), { ...stale, sha: null }],
+  });
+});
+
+test('#8 two different builds share one blob, one tree and one commit', async (t) => {
+  const stale = entry('site/api/stale', 'old');
+  const { config, requests } = await setup(
+    t,
+    publishReplies(1, [stale, entry('site/shared', 'other')])
+  );
+  const { src, ...rest } = config;
+  const api = directory(t);
+  writeFileSync(join(api, 'intro.html'), 'home');
+  const pages = new GithubPages({
+    ...rest,
+    mappings: [
+      { src, dest: 'site/docs' },
+      { src: api, dest: 'site/api' },
+    ],
+  });
+  await pages.publish();
+  assert.deepEqual(sequence(requests), steps);
+  assert.deepEqual(requests[5].body, {
+    base_tree: ids.oldTree,
+    tree: [
+      entry('site/docs/index.html', 'home'),
+      entry('site/api/intro.html', 'home'),
+      { ...stale, sha: null },
+    ],
+  });
+  assert.deepEqual(requests[6].body.parents, [ids.parent]);
+});
+
+test('an invalid or empty final source aborts the whole publish locally', async (t) => {
+  const { config, requests } = await setup(t, []);
+  const { src, ...rest } = config;
+  const empty = directory(t);
+  const mappings = [
+    { src, dest: 'one' },
+    { src: empty, dest: 'two' },
+  ];
+  await assert.rejects(new GithubPages({ ...rest, mappings }).publish(), /empty directory/);
+  await assert.rejects(new GithubPages({ ...config, mappings }).publish(), /either/);
+  await assert.rejects(new GithubPages({ ...rest, mappings: [] }).publish(), /either/);
+  assert.deepEqual(requests, []);
+});
+
+test('reject duplicate, nested and aliased scopes before connecting', async (t) => {
+  const { config, requests } = await setup(t, []);
+  const { src, ...rest } = config;
+  for (const pair of [
+    ['docs', 'docs'],
+    ['docs', 'docs/api'],
+    ['a/b', 'a'],
+    ['Docs/api', 'docs/v4'],
+    ['café', 'cafe\u0301'],
+  ]) {
+    const mappings = pair.map((dest) => ({ src, dest }));
+    await assert.rejects(new GithubPages({ ...rest, mappings }).publish(), /Ambiguous|Duplicate/);
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('unsafe destinations and invalid cleanup options cannot select root', async (t) => {
+  const { config, requests } = await setup(t, []);
+  for (const dest of [
+    '',
+    null,
+    '.',
+    '..',
+    '../docs',
+    'a/.git/b',
+    '/abs',
+    'C:/site',
+    'a\\b',
+    'a//b',
+    'a/',
+    'a/ b',
+    'a\0',
+  ]) {
+    await assert.rejects(new GithubPages({ ...config, dest }).publish(), /relative destination/);
+  }
+  for (const options of [
+    { cleanRoot: 'false' },
+    { dest: 'site', cleanRoot: true },
+    { maxDelete: -1 },
+    { maxDelete: 1.5 },
+  ]) {
+    await assert.rejects(
+      new GithubPages({ ...config, ...options }).publish(),
+      /clean-root|max-delete/
+    );
+  }
+  assert.deepEqual(requests, []);
+});
+
+test('remote file and directory conflicts fail before any upload', async (t) => {
+  for (const path of ['docs', 'Docs/file', 'docs/index.html/child']) {
+    const { pages, config, requests } = await setup(t, publishReplies(1, [entry(path, 'old')]));
+    config.dest = 'docs';
+    await assert.rejects(pages.publish(), /Ambiguous/);
+    assert.deepEqual(sequence(requests), reads);
+  }
+});
+
+test('deletion limit covers all mappings and stops before blob uploads', async (t) => {
+  const old = Array.from({ length: 101 }, (_, i) => entry((i % 2 ? 'api/' : 'docs/') + i, 'stale'));
+  for (const maxDelete of [undefined, 101]) {
+    const { config, requests } = await setup(t, publishReplies(1, old));
+    const { src, ...rest } = config;
+    const pages = new GithubPages({
+      ...rest,
+      maxDelete,
+      mappings: [
+        { src, dest: 'api' },
+        { src, dest: 'docs' },
+      ],
+    });
+    if (maxDelete === undefined) {
+      await assert.rejects(pages.publish(), /Deletion limit/);
+      assert.deepEqual(sequence(requests), reads);
+    } else {
+      await pages.publish();
+      assert.equal(requests[5].body.tree.filter((change) => change.sha === null).length, 101);
+    }
+  }
 });

@@ -1,10 +1,18 @@
 import { branchPath, GitHubApi, GitHubError } from './github-api';
 import { type GitTree, hashSite, planTree, uploadBlobs } from './github-tree';
-import { discoverSite } from './site-files';
+import { prepareSite } from './site-plan';
 
 declare namespace GithubPages {
-  interface Config {
+  interface Mapping {
     src: string;
+    dest: string;
+  }
+  type Config = (
+    | { src: string; dest?: string; mappings?: never }
+    | { mappings: Mapping[]; src?: never; dest?: never }
+  ) & {
+    cleanRoot?: boolean;
+    maxDelete?: number;
     remote: { user: string; repo: string; ref: string };
     auth: { type: string; token: string };
     commit: { message: string; author?: { name: string; email: string } };
@@ -17,9 +25,13 @@ declare namespace GithubPages {
       pathPrefix?: string;
       timeout?: number;
     };
-  }
+  };
 
   interface Options {
+    dest?: string;
+    mappings?: Mapping[];
+    cleanRoot?: boolean;
+    maxDelete?: number;
     repo?: string;
     token?: string;
     remoteRef?: string;
@@ -107,19 +119,21 @@ class GithubPages {
   async publish(): Promise<GithubPages.Result> {
     const api = new GitHubApi(this.config);
     const { message, author } = structuredClone(this.config.commit);
-    const site = await discoverSite(this.config.src);
+    const site = await prepareSite(this.config);
     const files = await hashSite(site.files);
     const previous = await readBranch(api);
-    const plan = planTree(files, previous);
+    const plan = planTree(files, site, previous);
     await site.verify();
-    if (previous && !plan.changed) return { ...previous.head, unchanged: true };
+    if (previous && !plan.tree.length) return { ...previous.head, unchanged: true };
 
     await uploadBlobs(plan.uploads, async (content) =>
       objectId(await api.request('POST', '/git/blobs', { content, encoding: 'base64' }))
     );
 
     await site.verify();
-    const tree = objectId(await api.request('POST', '/git/trees', { tree: plan.tree }));
+    const tree = objectId(
+      await api.request('POST', '/git/trees', { base_tree: previous?.base, tree: plan.tree })
+    );
     if (previous && tree === previous.base) return { ...previous.head, unchanged: true };
     const sha = objectId(
       await api.request('POST', '/git/commits', {

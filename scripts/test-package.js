@@ -30,6 +30,7 @@ try {
     'build/lib/object-merge.js',
     'build/lib/parse-config.js',
     'build/lib/site-files.js',
+    'build/lib/site-plan.js',
     'package.json',
   ]);
   if (process.platform !== 'win32') {

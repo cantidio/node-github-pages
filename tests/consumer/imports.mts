@@ -17,3 +17,13 @@ const _incomplete: GithubPages.Config = { repo: 'owner/site' };
 if (typeof publish !== 'function' || CommonJS.objectMerge({ n: 1 }).n !== 1) {
   throw new Error('Missing public API');
 }
+
+const mappings: GithubPages.Mapping[] = [
+  { src: 'dist', dest: 'docs' },
+  { src: 'public', dest: 'assets' },
+];
+const mapped = parseConfig({ repo: 'owner/site', token: 'fixture-token', mappings, maxDelete: 0 });
+if (mapped?.mappings?.length !== 2) throw new Error('Missing mappings');
+new GithubPages(mapped);
+// @ts-expect-error choose one source form
+const _mixed: GithubPages.Config = { ...mapped, src: 'other', mappings };

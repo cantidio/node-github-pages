@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readSiteFile, SiteError, type SiteFile } from './site-files';
 
+import { PathIndex } from './site-plan';
+
 interface Entry {
   path: string;
   type: 'blob' | 'tree' | 'commit';
@@ -33,44 +35,73 @@ export async function hashSite(files: SiteFile[]): Promise<HashedFile[]> {
   return entries;
 }
 
-export function planTree(files: HashedFile[], prior?: { base: string; remote: GitTree }) {
+type Change = Omit<Entry, 'sha'> & { sha: string | null };
+
+export function planTree(
+  files: HashedFile[],
+  site: { manages(path: string): boolean; maxDelete: number },
+  prior?: { base: string; remote: GitTree }
+) {
   const remote = prior?.remote;
   if (
     prior &&
     (remote?.sha !== prior.base || remote.truncated !== false || !Array.isArray(remote.tree))
   ) {
-    throw new Error('Cannot compare an incomplete GitHub tree');
+    throw new SiteError('Cannot compare an incomplete GitHub tree');
   }
 
+  const paths = new PathIndex();
+  const seen = new Set<string>();
   const previous = new Map<string, Entry>();
   const known = new Set<string>();
   for (const entry of remote?.tree ?? []) {
     if (
-      !entry?.path ||
-      !entry.mode ||
-      !entry.sha ||
-      !['tree', 'blob', 'commit'].includes(entry.type)
-    ) {
-      throw new Error('Cannot compare an incomplete GitHub tree entry');
-    }
+      typeof entry?.path !== 'string' ||
+      entry.path
+        .split('/')
+        .some((part) => !part || part === '.' || part === '..' || /^\.git$/i.test(part)) ||
+      typeof entry.sha !== 'string' ||
+      !/^[a-f0-9]{40}$/.test(entry.sha) ||
+      !(
+        (entry.type === 'tree' && entry.mode === '040000') ||
+        (entry.type === 'commit' && entry.mode === '160000') ||
+        (entry.type === 'blob' && ['100644', '100755', '120000'].includes(entry.mode))
+      )
+    )
+      throw new SiteError('Cannot compare an incomplete GitHub tree entry');
+    if (seen.has(entry.path)) throw new SiteError('Duplicate GitHub tree entry');
+    seen.add(entry.path);
+    paths.add(entry.path, entry.type === 'tree');
     if (entry.type === 'tree') continue;
-    if (previous.has(entry.path)) throw new Error('Duplicate GitHub tree entry');
     previous.set(entry.path, entry);
     if (entry.type === 'blob') known.add(entry.sha);
   }
 
-  const tree: Entry[] = [];
+  const tree: Change[] = [];
   const uploads = new Map<string, SiteFile>();
-  let changed = previous.size !== files.length;
   for (const { file, sha } of files) {
     const { path } = file;
+    paths.add(path);
     const mode = file.executable ? '100755' : '100644';
     const before = previous.get(path);
-    if (before?.type !== 'blob' || before.mode !== mode || before.sha !== sha) changed = true;
+    previous.delete(path);
+    if (before?.type === 'blob' && before.mode === mode && before.sha === sha) continue;
     tree.push({ path, type: 'blob', mode, sha });
     if (!known.has(sha)) uploads.set(sha, file);
   }
-  return { changed, tree, uploads };
+
+  // Apply a patch to the parent tree. Omitted entries are inherited unchanged.
+  let deletions = 0;
+  for (const { path, type, mode } of previous.values()) {
+    if (!site.manages(path)) continue;
+    deletions++;
+    tree.push({ path, type, mode, sha: null });
+  }
+  if (deletions > site.maxDelete)
+    throw new SiteError(
+      `Deletion limit exceeded (${deletions} planned, ${site.maxDelete} allowed). Check the build and destinations before raising --max-delete`
+    );
+  return { tree, uploads };
 }
 
 // Keep at most one pending blob in memory. Fail before committing if the input changed.

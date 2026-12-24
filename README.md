@@ -7,7 +7,7 @@ Publish a prebuilt directory to a GitHub Pages branch from your terminal,
 an external CI runner or Node.js. The tool uses the GitHub API directly.
 Your build directory needs no Git installation, checkout or package.json.
 
-**Use a dedicated publishing branch.** Each changed build replaces
+**Use a dedicated publishing branch.** In npm 3.0.2 each changed build replaces
 its entire contents. A file missing from your build disappears from the
 new revision, including `CNAME` and `.nojekyll`. Include any files you want
 to keep. The previous revision stays in Git history. You can revert the
@@ -19,8 +19,9 @@ branch update does not verify a live Pages site.
 
 ## Local publishing with v3
 
-> **The npm release 3.0.2 ignores unknown flags.** Never use `--dry-run`
-> with that release. It can publish immediately.
+> **The npm release 3.0.2 ignores unknown flags.** Never use `--dry-run`,
+> `--dest` or `--map` with that release. It can immediately replace the
+> entire branch.
 
 Install the tool outside the site directory and set `GH_TOKEN` through your
 environment. Verify the existing `gh-pages` branch and the nearest
@@ -63,17 +64,70 @@ fast-forward update. A competing update can cause a failure. Check the
 branch before retrying.
 
 A truncated remote tree stops the operation. The CLI
-rejects unknown flags, repeated options, empty values and multiple source
-directories before connecting. Invalid arguments produce a nonzero exit
+rejects unknown flags, repeated options other than `--map`, empty values and
+multiple positional sources before connecting. Invalid arguments produce a nonzero exit
 and a message on stderr. An explicit malformed `--repo` or `parseConfig`
 repository option can no longer select the repository in package.json.
 
-Preview and subdirectory publishing are unavailable in this build. The CLI rejects `--dry-run` and `--dest`.
+Preview is unavailable in this build. The CLI rejects `--dry-run`.
 
 TypeScript declarations cover the constructor, `publish()`, `parseConfig`
 and `objectMerge`. Code that called the old instance helpers for authentication,
 file reads, Git objects or ref updates directly must move to `publish()`.
 The internal request and file listing methods have also changed.
+
+### Where v4 writes and deletes files
+
+A single directory without a configured destination adds or replaces files
+at the branch root. **Unmatched paths now stay on the branch by default.**
+Review old files when migrating because obsolete pages can remain public.
+For a dedicated site, `--clean-root` removes unmatched paths anywhere on
+the branch except root `CNAME` and `.nojekyll`. Include either file in the
+build to update it.
+
+These examples use the development build and write to GitHub. Choose one
+command for your deployment.
+
+```sh
+# Replace the contents of docs/v4 and keep docs/v3 and other siblings
+node build/bin/github-pages.js ./dist --repo owner/site --dest docs/v4
+
+# Update two independent directories in one commit
+node build/bin/github-pages.js --repo owner/site --map ./dist=docs/v4 --map ./reference=api
+```
+
+Each named destination owns its entire subtree. A missing file inside it
+is deleted. Removing a mapping leaves that destination untouched. Use
+relative paths with forward slashes. Destinations must be distinct and
+cannot contain each other. Avoid paths that differ only by case or Unicode
+normalization. Resolve file-to-directory conflicts separately. Each input
+must be nonempty. Use JSON or Node for paths containing `=`.
+
+For Node, pass the following options to `GithubPages.parseConfig` without
+a positional source. In the `github-pages` section of package.json, use
+the same `mappings` array in place of `src` and `dest`, keeping the normal
+`remote` settings.
+
+```js
+const config = GithubPages.parseConfig({
+  repo: 'owner/site',
+  mappings: [
+    { src: './dist', dest: 'docs/v4' },
+    { src: './reference', dest: 'api' },
+  ],
+});
+```
+
+Explicit mappings replace configured sources. To override configured
+mappings with a single folder, supply both the source and destination.
+A positional source alone cannot silently redirect a mapped site to root.
+
+More than 100 deletions across all destinations stop the publish before
+uploads. Use `--max-delete 0` to block any deletion or set a higher limit
+after checking the build. This limit counts removed paths, including the
+old names of renamed files. Updates at the same path do not count.
+Supply `cleanRoot` and `maxDelete` directly through Node or use the CLI
+flags. These options are rejected in package.json.
 
 ### Preparing a v4 build directory
 

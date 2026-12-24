@@ -129,3 +129,22 @@ test('legacy token is used only when explicit and environment credentials are ab
   });
   assert.equal(parseConfig({ repo: 'owner/site' }, 'dist').auth.token, 'file-token');
 });
+
+for (const options of [{ cleanRoot: true }, { maxDelete: 1000 }]) {
+  test(`reject cleanup permissions from package.json ${Object.keys(options)[0]}`, (t) => {
+    project(t, options);
+    assert.equal(parseConfig({ repo: 'owner/site' }, 'dist'), null);
+  });
+}
+
+test('a positional source alone cannot redirect a mapped deployment to root', (t) => {
+  project(t, {
+    mappings: [{ src: 'dist', dest: 'docs' }],
+    remote: { user: 'owner', repo: 'site' },
+  });
+  assert.equal(parseConfig({}, 'other'), null);
+  const config = parseConfig({ dest: 'alternate' }, 'other');
+  assert.equal(config.src, 'other');
+  assert.equal(config.dest, 'alternate');
+  assert.equal(config.mappings, undefined);
+});

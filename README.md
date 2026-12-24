@@ -1,56 +1,71 @@
-[![NPM](https://nodei.co/npm/github-pages.png)](https://nodei.co/npm/github-pages/)
+# github-pages
 
-[![Build Status](https://travis-ci.org/cantidio/node-github-pages.svg?branch=master)](https://travis-ci.org/cantidio/node-github-pages)
-[![Code Climate](https://codeclimate.com/github/cantidio/node-github-pages/badges/gpa.svg)](https://codeclimate.com/github/cantidio/node-github-pages)
-[![Test Coverage](https://codeclimate.com/github/cantidio/node-github-pages/badges/coverage.svg)](https://codeclimate.com/github/cantidio/node-github-pages/coverage)
-[![Dependencies](https://david-dm.org/cantidio/node-github-pages.svg)](https://david-dm.org/cantidio/node-github-pages)
-[![devDependencies Status](https://david-dm.org/cantidio/node-github-pages/dev-status.svg)](https://david-dm.org/cantidio/node-github-pages#info=devDependencies)
+[![npm version](https://img.shields.io/npm/v/github-pages)](https://www.npmjs.com/package/github-pages)
+[![Monthly npm downloads](https://img.shields.io/npm/dm/github-pages)](https://api.npmjs.org/downloads/point/last-month/github-pages)
 
-# Github Pages
-> Tool for publishing gh-pages the pro way.
-> WIP
+Publish a prebuilt directory to a GitHub Pages branch from your terminal,
+an external CI runner or Node.js. The tool uses the GitHub API directly.
+Your build directory needs no Git installation, checkout or package.json.
 
-## Install
+**Use a dedicated branch that already exists.** Each changed build replaces
+its entire contents. A file missing from your build disappears from the
+new revision, including `CNAME` and `.nojekyll`. Include any files you want
+to keep. The previous revision stays in Git history. You can revert the
+publishing commit to restore it.
+
+Use a trusted working directory and check your output for links, Git metadata
+and sensitive files. The current file scanner follows symlinks. A successful
+branch update does not verify a live Pages site.
+
+## Local publishing with v3
+
+> **The npm release 3.0.2 ignores unknown flags.** Never use `--dry-run`
+> with that release. It can publish immediately.
+
+Install the tool outside the site directory and set `GH_TOKEN` through your
+environment. Verify the existing `gh-pages` branch and the nearest
+`package.json` first. A malformed `--repo` can fall back to the package
+configuration, which can also set the API host.
+
+```sh
+npm install --save-dev github-pages@3.0.2
+npx github-pages --help
+npx github-pages ./dist --repo owner/site
 ```
-  npm install --save-dev github-pages
-```
-## Usage
 
-### CLI Usage
-```
-Publishes your github pages using the github API
+The last command writes to the repository. To serve that branch, check
+[the Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
 
-Usage
-  $ github-pages [options] [src]
+## Unreleased v4 changes
 
-  Options
-  -r, --repo
-  -t, --token
-  -m  --commit-message
-  -a  --commit-author
-      --remote-ref
-      --api-version
-      --api-protocol
-      --api-host
-      --api-path
-      --api-timeout
+The development build requires Node.js 22 or later. It compares paths, file
+modes and file contents with the current branch. An identical build makes
+three read requests and no writes.
+The CLI reports `unchanged` and exits successfully. The Node API returns the
+current ref with `unchanged: true`.
 
-Examples
-  $ github-pages -r user/repo -t $GH_TOKEN ./data
-    > github-pages commit
-    > github-pages push to user/repo
-```
-*Not that the CLI arguments will always overwrite your github-pages configuration in your package.json file.*
+For a changed build, the publisher reuses blobs from the current tree,
+creates one commit with the previous tip as its parent and requests a
+fast-forward update. A competing update can cause a failure. Check the
+branch before retrying.
 
-You only need to provide the **repository**, the **token** data and the **src**. The other arguments are optional.
+An empty source or a truncated remote tree stops the operation. The CLI
+rejects unknown flags, repeated options, empty values and multiple source
+directories before connecting. Invalid arguments produce a nonzero exit
+and a message on stderr. An explicit malformed `--repo` or `parseConfig`
+repository option can no longer select the repository in package.json.
 
-  **WARNING**
-  The GithubPages will replace all the content of the given ref (heads/gh-pages by default) with the provided content.
-  **EVERYTHING** that is not present in the *src* folder will be deleted in your branch.
-  Have you made any mistake? Don't panic, GithubPages does not mess up with you git story. Just revert the commit. ;)
+Preview, subdirectory publishing and automatic branch creation are
+unavailable in this build. The CLI rejects `--dry-run` and `--dest`.
+
+TypeScript declarations cover the constructor, `publish()`, `parseConfig`
+and `objectMerge`. Code that called the old instance helpers for authentication,
+file reads, Git objects or ref updates directly must move to `publish()`.
+The internal request and file listing methods have also changed.
 
 ## Configuration
-All of the CLI options can be configured in the GithubPages section of your package.json. This allows you to modify the default behavior of the GithubPages command.
+
+The CLI reads the `github-pages` section of the nearest `package.json`.
 
 ```json
 {
@@ -63,114 +78,64 @@ All of the CLI options can be configured in the GithubPages section of your pack
       "timeout": 5000
     },
     "auth": {
-      "type": "token",
-      "token": "GH_TOKEN"
+      "type": "token"
     },
     "remote": {
-      "user": "user",
-      "repo": "repo",
+      "user": "owner",
+      "repo": "site",
       "ref": "heads/gh-pages"
     },
     "commit": {
-      "message": "commit made by me",
-      "author": {
-        "name": "author-name",
-        "email": "author-email"
-      }
+      "message": "Update the site"
     },
-    "src": "./data"
+    "src": "./dist"
   }
 }
 ```
-Arguments passed to the CLI will always take precedence over the configuration in package.json.
 
-**$GH_TOKEN**: By default the token value is read from the environment var $GH_TOKEN. So if you don't want to set it in the configurations/cli, it will be read from $GH_TOKEN.
+Defined CLI values override package settings, which override defaults.
+A stored token overrides `GH_TOKEN`. Keep credentials out of JSON and
+command arguments.
 
-### API Usage
+## Node API
+
+The constructor expects a complete configuration. Use `parseConfig` to merge
+the defaults, package settings and explicit options. It returns `null` when
+required fields are missing.
+
 ```js
-  const GithubPages = require('github-pages');
-  const config = require('package.json')['github-pages'];
+const GithubPages = require('github-pages');
 
-  const pages = new GithubPages(config);
-  pages.publish().then((res)=> {
-    console.log('published');
-    console.log(JSON.stringify(res, null, 2));
-  }).catch((err)=> {
-    console.error('error while publishing');
-    console.error(JSON.stringify(err, null, 2));
-  });
-```
-The GithubPages needs the complete configuration to be used (*same file structure as described in package.json*). If you don't want to provide all the configuration you can use the support file *parse-config*, passing the same arguments as the cli (using camelCase).
-```js
-  const GithubPages = require('github-pages');
-  const parseConfig = require('github-pages').parseConfig;
-  const config = parseConfig({
-    repo: 'user/repo',
-    token: 'GH-TOKEN',
+async function publishSite() {
+  const config = GithubPages.parseConfig({
+    repo: 'owner/site',
     remoteRef: 'heads/gh-pages',
-    commitMessage: 'publishing from API.',
-    commitAuthor: 'author-name <author-email>',
-    apiVersion: '3.0.0',
-    apiProtocol: 'https',
-    apiHost: 'api.github.com',
-    apiPath: '',
-    apiTimeout: 5000
+    commitMessage: 'Update the site',
   }, './dist');
-
+  if (!config) throw new Error('Missing publishing configuration');
   const pages = new GithubPages(config);
-```
-The *parseConfig* method receives as a input the same structure used in the cli, which is a plain object with the cli params using camelCase, different from the one used in the package.json. Besides that, *parseConfig* method will try to preload the configuration from your *package.json*.
-
-*The parseConfig function will return null if the final configuration is invalid.*
-
-If you want to get the default configuration and change it yourself, then use if directly:
-```js
-  const config = require('github-pages').parseConfig.default;
-  /* => {
-    api: {
-      version: '3.0.0',
-      protocol: 'https',
-      host: 'api.github.com',
-      pathPrefix: '',
-      timeout: 5000
-    },
-    auth: { type: 'token', token: 'GH_TOKEN' },
-    remote: { ref: 'heads/gh-pages' },
-    commit: { message: 'github-pages publish.' }
-  } */
-```
-If you want to validate your config object, you can use the helper function from parseConfig called isValid:
-```js
-  const isValid = require('github-pages').parseConfig.isValid;
-  isValid(config);
-  // true|false
-```
-
-### Integrating with Travis CI
-To use GithubPages on your CI server, just install your lib and set your configuration.
-For a less intrusive aproach, just create a script in your package.json for GithubPages:
-```json
-{
-  "script": {
-    "gh-pages": "github-pages -r user/repo ./dist"
-  }
+  return pages.publish();
 }
 ```
-add the following to your .travis.yml:
-```yaml
-after_success: npm run gh-pages
+
+Calling `publishSite()` publishes the directory and resolves to the GitHub
+ref response. The parser also exposes `parseConfig.default` and
+`parseConfig.isValid(config)`. The defaults can contain your environment token.
+Avoid logging them.
+
+## Development
+
+Use a current patch release of Node 22, 24 or 26 and npm.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run lint
+npm run coverage
+npm run test:package
 ```
-Remember that you need to provide the environment var GH_TOKEN.
-To learn how to provide this var in a secure and safe way, look at [travis-encrypted-environment-variables](https://docs.travis-ci.com/user/environment-variables/#Encrypted-Variables) or [travis-repository-variables](https://docs.travis-ci.com/user/environment-variables/#Defining-Variables-in-Repository-Settings) (recommended).
 
-# stack
-
-* [meow](https://www.npmjs.com/package/meow) for cli
-* [github](https://www.npmjs.com/package/github) use of github api
-* [babel](https://babeljs.io) for transpiling es6 code to es5
-* [ava](https://www.npmjs.com/package/ava) for testing
-* [nyc](https://www.npmjs.com/package/nyc) for code-coverage
-* [jscs](https://www.npmjs.com/package/jscs) lint
-* [eslint](https://www.npmjs.com/package/eslint) lint
-* [travis](https://travis-ci.org) Continous integration
-* [codeclimate](https://codeclimate.com) for resports on coverage & code analysis
+Run `npm test` for a quick source check. The package check installs a local
+tarball in a temporary project, compiles a strict TypeScript consumer,
+exercises CommonJS and ESM imports and runs the installed CLI and tests.
+Publishing tests use loopback HTTP and dummy credentials.
+CI has read-only repository permissions and no publishing step.

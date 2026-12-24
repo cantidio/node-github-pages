@@ -1,6 +1,6 @@
 'use strict';
-var pkgConf = require('pkg-conf');
-var objectMerge = require('./object-merge');
+const pkgConf = require('pkg-conf');
+const objectMerge = require('./object-merge');
 
 const defaultCfg = {
   api: {
@@ -12,39 +12,37 @@ const defaultCfg = {
   },
   auth: {
     type: 'token',
-    token: process.env.GH_TOKEN
+    token: process.env.GH_TOKEN,
   },
   remote: {
-    ref: 'heads/gh-pages'
+    ref: 'heads/gh-pages',
   },
   commit: {
-    message: 'github-pages publish.'
-  }
+    message: 'github-pages publish.',
+  },
 };
 
 function parseRepo(repoSlug) {
-  const slugExp = /^([^\/]+)\/([^\/]+)$/;
-  const slug = slugExp.exec(repoSlug);
-  if (!slug) {
-    return {};
-  }
+  if (typeof repoSlug !== 'string') return {};
+  const slug = /^([a-zA-Z0-9_-]+)\/([a-zA-Z0-9_.-]+)$/.exec(repoSlug);
+  if (!slug || slug[2] === '.' || slug[2] === '..') return {};
 
   return {
     user: slug[1],
-    repo: slug[2]
+    repo: slug[2],
   };
 }
 
 function parseAuthor(author) {
-  let emailExp = /^.*<(.+)>.*$/;
-  let nameExp = /^(.*\S).*<.*$/;
+  const emailExp = /^.*<(.+)>.*$/;
+  const nameExp = /^(.*\S).*<.*$/;
 
   try {
     return {
       name: nameExp.exec(author)[1],
-      email: emailExp.exec(author)[1]
+      email: emailExp.exec(author)[1],
     };
-  } catch (e) {
+  } catch {
     return undefined;
   }
 }
@@ -63,33 +61,30 @@ function flagsToCfg(flags, src) {
     },
     auth: {
       type: flags.token ? 'token' : undefined,
-      token: flags.token
+      token: flags.token,
     },
     commit: {
       message: flags.commitMessage,
-      author
+      author,
     },
     remote: {
       user,
       repo,
-      ref: flags.remoteRef
+      ref: flags.remoteRef,
     },
-    src: src && src.length > 0 ? src : undefined
+    src: src && src.length > 0 ? src : undefined,
   };
 }
 
 function isValid(config) {
   const { remote, auth, src } = config || {};
-  return (
-    remote && remote.repo && remote.user &&
-    auth   && auth.type   && auth.token  &&
-    src    && src.length > 0
-  );
+  return remote?.repo && remote.user && auth?.type && auth.token && src && src.length > 0;
 }
 
-module.exports =  (flags, src)=> {
-  const fileCfg = pkgConf.sync('github-pages');
+module.exports = (flags, src) => {
   const cliCfg = flagsToCfg(flags, src);
+  if (flags.repo !== undefined && !cliCfg.remote.user) return null;
+  const fileCfg = pkgConf.sync('github-pages');
   const config = objectMerge(defaultCfg, fileCfg, cliCfg);
 
   if (!isValid(config)) {

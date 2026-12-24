@@ -1,0 +1,24 @@
+{
+  "files": {
+    "includes": [
+      "tests/**",
+      "scripts/**",
+      "biome.json",
+      "package.json",
+      "tsconfig.json",
+      "src/lib/*.ts",
+      "src/lib/parse-config.js",
+      "src/bin/github-pages.js"
+    ]
+  },
+  "formatter": {
+    "indentStyle": "space",
+    "lineWidth": 100
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "trailingCommas": "es5"
+    }
+  }
+}

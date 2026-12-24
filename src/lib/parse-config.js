@@ -71,13 +71,26 @@ function flagsToCfg(flags, src) {
       repo,
       ref: flags.remoteRef,
     },
-    src: src && src.length > 0 ? src : undefined,
+    src,
+    dest: flags.dest,
+    mappings: flags.mappings,
+    cleanRoot: flags.cleanRoot,
+    maxDelete: flags.maxDelete,
   };
 }
 
 function isValid(config) {
   const { remote, auth, src } = config || {};
-  return remote?.repo && remote.user && auth?.type && auth.token && src && src.length > 0;
+  if (!remote?.repo || !remote.user || !auth?.type || !auth.token) return undefined;
+  if (config.mappings !== undefined) {
+    return (
+      src === undefined &&
+      config.dest === undefined &&
+      Array.isArray(config.mappings) &&
+      config.mappings.length > 0
+    );
+  }
+  return typeof src === 'string' && src.trim().length > 0;
 }
 
 module.exports = (flags, src) => {
@@ -95,6 +108,15 @@ module.exports = (flags, src) => {
     api.proxy !== undefined
   )
     return null;
+  // Never inherit permission to remove root files or raise the limit from a project.
+  if (fileCfg.cleanRoot !== undefined || fileCfg.maxDelete !== undefined) return null;
+  if (flags.mappings !== undefined) {
+    delete fileCfg.src;
+    delete fileCfg.dest;
+    delete fileCfg.mappings;
+  } else if (src !== undefined && flags.dest !== undefined) {
+    delete fileCfg.mappings;
+  }
   const config = objectMerge(defaultCfg, fileCfg, cliCfg);
 
   if (!isValid(config)) {

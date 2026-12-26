@@ -7,51 +7,124 @@ Publish a prebuilt directory to a GitHub Pages branch from your terminal,
 an external CI runner or Node.js. The tool uses the GitHub API directly.
 Your build directory needs no Git installation, checkout or package.json.
 
-**Use a dedicated publishing branch.** In npm 3.0.2 each changed build replaces
-its entire contents. A file missing from your build disappears from the
-new revision, including `CNAME` and `.nojekyll`. Include any files you want
-to keep. The previous revision stays in Git history. You can revert the
-publishing commit to restore it.
+**This branch contains unreleased v4 code.** The registry release 3.0.2
+ignores unknown flags and can replace the entire branch even with
+`--dry-run`, `--diff` or `--dest`. The local build still reports 3.0.2.
+Use the reviewed archive below and confirm that help lists `--diff`.
+See [migration from v3](docs/migration.md) before switching.
 
-Use a trusted working directory and check your output for links, Git metadata
-and sensitive files. The npm release 3.0.2 follows symlinks. A successful
-branch update does not verify a live Pages site.
+## Publish a local folder
 
-## Local publishing with v3
+Start with Node.js 22 or newer, a trusted `dist/` containing `index.html`
+and an initialized GitHub repository. Use a dedicated publishing branch.
+Generated files may be public even when the source is private.
 
-> **The npm release 3.0.2 ignores unknown flags.** Never use `--dry-run`,
-> `--diff`, `--dest` or `--map` with that release. It can immediately replace the
-> entire branch.
-
-Install the tool outside the site directory and set `GH_TOKEN` through your
-environment. Verify the existing `gh-pages` branch and the nearest
-`package.json` first. A malformed `--repo` can fall back to the package
-configuration, which can also set the API host.
+From a clean checkout of this branch, prepare a separate installation
+once. The commands below use a POSIX shell. The machine that publishes
+can instead receive the reviewed archive from your build server.
 
 ```sh
-npm install --save-dev github-pages@3.0.2
-npx github-pages --help
-npx github-pages ./dist --repo owner/site
+set -e
+npm ci --ignore-scripts --no-audit --no-fund
+PAGES_TOOLS="$(mktemp -d)"
+export PAGES_TOOLS
+npm pack --pack-destination "$PAGES_TOOLS"
+cp examples/publish.sh examples/publish.mts "$PAGES_TOOLS/"
+(
+  cd "$PAGES_TOOLS" || exit 1
+  printf '%s\n' '{"private":true}' > package.json
+  npm install --ignore-scripts --no-audit --no-fund ./github-pages-*.tgz
+)
+export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages"
+"$PAGES" --help
 ```
 
-The last command writes to the repository. To serve that branch, check
-[the Pages publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).
+Change to the directory containing `dist/`. Replace `owner/site` with
+your repository. [Create a repository-scoped token](docs/publishing.md#credentials)
+and inject `GH_TOKEN` through a secret manager or use this hidden Bash prompt.
 
-## Unreleased v4 changes
+```bash
+set +x
+read -r -s -p 'GitHub token: ' GH_TOKEN
+echo
+export GH_TOKEN
+"$PAGES" ./dist --repo owner/site --diff
+```
 
-The development build requires Node.js 22 or later. To publish for the
-first time, initialize the destination repository with a commit and give
-your token **Contents: Read and write** access to that repository. Use a
-trusted build and keep the token in your terminal environment or CI secret
-store. After building the CLI, compare the directory with GitHub first.
+Check the repository, branch and paths. The next command **writes**.
+Root publishing keeps unmatched files. Named destinations remove stale
+files within their subtree.
 
 ```sh
-node build/bin/github-pages.js ./dist --repo owner/site --dry-run
+"$PAGES" ./dist --repo owner/site
 ```
 
-Review the target and counts. Remove `--dry-run` to publish. Each run
-reads the current branch again, so a preview cannot lock in the result.
-Read access alone cannot establish whether a later write will be allowed.
+In **Settings → Pages**, choose **Deploy from a branch**, `gh-pages` and
+`/(root)`. Check the deployment revision and open the site.
+[First publish and troubleshooting](docs/publishing.md) covers the URL,
+unchanged reruns, credentials and targeted updates.
+
+## Publish from external CI
+
+Build without deployment credentials. Transfer only `dist/` to a protected
+job with Node and a locked publisher installation. The following example
+manages `guide/` on `gh-pages`. Each command prints one JSON result.
+
+```sh
+set -e
+export PAGES_REPO=owner/site
+sh "$PAGES_TOOLS/publish.sh" preview
+sh "$PAGES_TOOLS/publish.sh" publish
+```
+
+See the [external CI guide](docs/external-ci.md) for
+[GitLab CI](examples/gitlab-ci.yml) and [Jenkins](examples/Jenkinsfile).
+The job needs neither Git nor a checkout.
+
+## Node API
+
+Run the CommonJS example from a file in the tool directory, or install
+the same archive in your application. Use a working directory containing
+`dist/`. The constructor expects a complete configuration. Use `parseConfig` to merge
+the defaults, package settings and explicit options. It returns `null` when
+required fields are missing.
+
+```js
+const GithubPages = require('github-pages');
+
+async function publishSite() {
+  const config = GithubPages.parseConfig({
+    repo: 'owner/site',
+    remoteRef: 'heads/gh-pages',
+    commitMessage: 'Update the site',
+  }, './dist');
+  if (!config) throw new Error('Missing publishing configuration');
+  const pages = new GithubPages(config);
+  return pages.publish();
+}
+```
+
+Calling `publishSite()` writes to the branch. In v4, change the return line
+to `return pages.preview();` for a read-only comparison. These methods
+return promises of `GithubPages.Result` and `GithubPages.Preview`
+respectively, with the same fields as the CLI JSON results. The original
+`ref` and `object.sha` remain available on publish results.
+
+Use `preview({ diff: true })` to request paths. The API rejects `dryRun`
+and `diff` in the publishing configuration and rejects arguments passed
+to `publish()` to prevent accidental writes.
+Malformed explicit authors are rejected. Use `Name <user@example.org>`.
+The optional second constructor argument accepts a synchronous callback
+for stage names, for example `new GithubPages(config, stage => log(stage))`.
+The library itself produces no terminal output.
+The old client's `meta` field is gone. HTTP failures expose a numeric
+`error.code`. The parser also exposes `parseConfig.default` and
+`parseConfig.isValid(config)`. Treat resolved configurations as secrets.
+
+See the [typed consumer](examples/publish.mts) and
+[how to run it](docs/external-ci.md#typed-node-consumer).
+
+## Publishing behavior
 
 The publisher reads repository metadata and refuses to target the default
 branch. If `gh-pages` is missing, it verifies that it can read the default
@@ -60,8 +133,8 @@ new branch. A competing creation or a branch rule can block this step.
 Check Settings → Pages and select the publishing branch and root folder
 if needed. The CLI leaves repository settings alone.
 
-For existing branches, v4 compares paths, file
-modes and file contents with the current branch. An identical build makes
+For existing branches, v4 compares paths, file modes and file contents
+with the current branch. An identical build makes
 four read requests under normal conditions and no writes.
 The CLI reports `unchanged` and exits successfully. The Node API returns the
 current ref with `unchanged: true`.
@@ -88,7 +161,7 @@ summary. It uses the same GitHub reads as the summary and never downloads
 file contents. Remove both preview flags when you want to publish.
 
 ```sh
-node build/bin/github-pages.js ./dist --repo owner/site --dest docs --diff
+"$PAGES" ./dist --repo owner/site --dest docs --diff
 ```
 
 ```diff
@@ -110,7 +183,7 @@ Use `--json` for one result on stdout. For example, a first preview of
 one file under `docs` could produce this result.
 
 ```sh
-node build/bin/github-pages.js ./dist --repo owner/site --dest docs --dry-run --json
+"$PAGES" ./dist --repo owner/site --dest docs --dry-run --json
 ```
 
 ```json
@@ -140,12 +213,6 @@ node build/bin/github-pages.js ./dist --repo owner/site --dest docs --dry-run --
   Use `--debug` for stage names on stderr. It omits headers, payloads,
   local paths and commit metadata. Keep credentials out of target names.
 
-
-TypeScript declarations cover the constructor, `preview()`, `publish()`, `parseConfig`
-and `objectMerge`. Code that called the old instance helpers for authentication,
-file reads, Git objects or ref updates directly must move to `publish()`.
-The internal request and file listing methods have also changed.
-
 ### Where v4 writes and deletes files
 
 A single directory without a configured destination adds or replaces files
@@ -160,10 +227,10 @@ command for your deployment.
 
 ```sh
 # Replace the contents of docs/v4 and keep docs/v3 and other siblings
-node build/bin/github-pages.js ./dist --repo owner/site --dest docs/v4
+"$PAGES" ./dist --repo owner/site --dest docs/v4
 
 # Update two independent directories in one commit
-node build/bin/github-pages.js --repo owner/site --map ./dist=docs/v4 --map ./reference=api
+"$PAGES" --repo owner/site --map ./dist=docs/v4 --map ./reference=api
 ```
 
 Each named destination owns its entire subtree. A missing file inside it
@@ -250,7 +317,7 @@ The CLI reads the `github-pages` section of the nearest `package.json`.
 ```
 
 Defined CLI values override package settings, which override defaults.
-Keep credentials out of JSON and command arguments. In npm 3.0.2 a stored
+Keep credentials out of JSON and command arguments. In version 3.0.2 a stored
 token overrides `GH_TOKEN`. In v4 an explicit token takes precedence,
 followed by `GH_TOKEN` at the time of parsing and finally a legacy stored
 token. The CLI ignores `GITHUB_TOKEN`.
@@ -272,42 +339,11 @@ retries writes. If a connection fails during an update, check the remote
 branch before rerunning. A rejected ref write can leave unreferenced Git
 objects.
 
-## Node API
+## More guides
 
-The constructor expects a complete configuration. Use `parseConfig` to merge
-the defaults, package settings and explicit options. It returns `null` when
-required fields are missing.
-
-```js
-const GithubPages = require('github-pages');
-
-async function publishSite() {
-  const config = GithubPages.parseConfig({
-    repo: 'owner/site',
-    remoteRef: 'heads/gh-pages',
-    commitMessage: 'Update the site',
-  }, './dist');
-  if (!config) throw new Error('Missing publishing configuration');
-  const pages = new GithubPages(config);
-  return pages.publish();
-}
-```
-
-Calling `publishSite()` writes to the branch. In v4, change the return line
-to `return pages.preview();` for a read-only comparison. These methods
-return promises of `GithubPages.Result` and `GithubPages.Preview`
-respectively, with the same fields as the CLI JSON results. The original
-`ref` and `object.sha` remain available on publish results.
-
-Pass `diff` only to `preview()`. A misplaced `dryRun` or `diff` setting or
-an argument to `publish()` is rejected to prevent accidental writes.
-Malformed explicit authors are rejected. Use `Name <user@example.org>`.
-The optional second constructor argument accepts a synchronous callback
-for stage names, for example `new GithubPages(config, stage => log(stage))`.
-The library itself produces no terminal output.
-The old client's `meta` field is gone. HTTP failures expose a numeric
-`error.code`. The parser also exposes `parseConfig.default` and
-`parseConfig.isValid(config)`. Treat resolved configurations as secrets.
+- [Optional native GitHub Actions deployment](docs/actions.md)
+- [Migration and compatibility](docs/migration.md)
+- [Changelog](CHANGELOG.md) and [maintainer release checks](docs/releasing.md)
 
 ## Development
 

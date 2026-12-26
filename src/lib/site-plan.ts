@@ -85,5 +85,11 @@ export async function prepareSite(config: GithubPages.Config) {
   async function verify() {
     for (const check of checks) await check();
   }
-  return { files, verify, manages, maxDelete };
+  return {
+    files,
+    verify,
+    manages,
+    maxDelete,
+    destinations: mappings.map(({ dest }) => dest || '/'),
+  };
 }

@@ -148,3 +148,19 @@ test('a positional source alone cannot redirect a mapped deployment to root', (t
   assert.equal(config.dest, 'alternate');
   assert.equal(config.mappings, undefined);
 });
+
+test('malformed author and misplaced preview options cannot silently fall back to publish settings', (t) => {
+  project(t, {
+    src: 'dist',
+    remote: { user: 'owner', repo: 'site' },
+    commit: { author: { name: 'Fallback', email: 'bot@example.org' } },
+  });
+  for (const commitAuthor of ['', 'Bot', 'Bot <bad>', 'Bot <a@b> extra', 'Bot\nOther <a@b>'])
+    assert.equal(parseConfig({ commitAuthor }), null);
+  assert.equal(parseConfig({ dryRun: true }), null);
+  assert.equal(parseConfig({ diff: true }), null);
+  assert.deepEqual(parseConfig({ commitAuthor: 'Site Bot <site@example.org>' }).commit.author, {
+    name: 'Site Bot',
+    email: 'site@example.org',
+  });
+});

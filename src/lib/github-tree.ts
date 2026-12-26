@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readSiteFile, SiteError, type SiteFile } from './site-files';
 
+import type GithubPages = require('./github-pages');
+
 import { PathIndex } from './site-plan';
 
 interface Entry {
@@ -40,7 +42,8 @@ type Change = Omit<Entry, 'sha'> & { sha: string | null };
 export function planTree(
   files: HashedFile[],
   site: { manages(path: string): boolean; maxDelete: number },
-  prior?: { base: string; remote: GitTree }
+  prior?: { base: string; remote: GitTree },
+  diff?: GithubPages.Diff
 ) {
   const remote = prior?.remote;
   if (
@@ -77,6 +80,7 @@ export function planTree(
     if (entry.type === 'blob') known.add(entry.sha);
   }
 
+  const counts = { added: 0, changed: 0, deleted: 0, unchanged: 0, skipped: 0 };
   const tree: Change[] = [];
   const uploads = new Map<string, SiteFile>();
   for (const { file, sha } of files) {
@@ -85,23 +89,32 @@ export function planTree(
     const mode = file.executable ? '100755' : '100644';
     const before = previous.get(path);
     previous.delete(path);
-    if (before?.type === 'blob' && before.mode === mode && before.sha === sha) continue;
+    if (before?.type === 'blob' && before.mode === mode && before.sha === sha) {
+      counts.unchanged++;
+      continue;
+    }
+    const kind = before ? 'changed' : 'added';
+    counts[kind]++;
+    diff?.[kind].push(path);
     tree.push({ path, type: 'blob', mode, sha });
     if (!known.has(sha)) uploads.set(sha, file);
   }
 
   // Apply a patch to the parent tree. Omitted entries are inherited unchanged.
-  let deletions = 0;
   for (const { path, type, mode } of previous.values()) {
-    if (!site.manages(path)) continue;
-    deletions++;
+    if (!site.manages(path)) {
+      counts.skipped++;
+      continue;
+    }
+    counts.deleted++;
+    diff?.deleted.push(path);
     tree.push({ path, type, mode, sha: null });
   }
-  if (deletions > site.maxDelete)
+  if (counts.deleted > site.maxDelete)
     throw new SiteError(
-      `Deletion limit exceeded (${deletions} planned, ${site.maxDelete} allowed). Check the build and destinations before raising --max-delete`
+      `Deletion limit exceeded (${counts.deleted} planned, ${site.maxDelete} allowed). Check the build and destinations before raising --max-delete`
     );
-  return { tree, uploads };
+  return { tree, uploads, counts };
 }
 
 // Keep at most one pending blob in memory. Fail before committing if the input changed.
@@ -113,7 +126,7 @@ export async function uploadBlobs(
     const bytes = await readSiteFile(file);
     if (blobId(bytes) !== sha) throw new SiteError('Source changed during publishing');
     if ((await createBlob(bytes.toString('base64'))) !== sha) {
-      throw new Error('GitHub returned a different blob ID');
+      throw new SiteError('GitHub returned a different blob ID');
     }
   }
 }

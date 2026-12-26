@@ -20,7 +20,7 @@ branch update does not verify a live Pages site.
 ## Local publishing with v3
 
 > **The npm release 3.0.2 ignores unknown flags.** Never use `--dry-run`,
-> `--dest` or `--map` with that release. It can immediately replace the
+> `--diff`, `--dest` or `--map` with that release. It can immediately replace the
 > entire branch.
 
 Install the tool outside the site directory and set `GH_TOKEN` through your
@@ -43,7 +43,15 @@ The development build requires Node.js 22 or later. To publish for the
 first time, initialize the destination repository with a commit and give
 your token **Contents: Read and write** access to that repository. Use a
 trusted build and keep the token in your terminal environment or CI secret
-store. Run the built CLI with `node build/bin/github-pages.js ./dist --repo owner/site`.
+store. After building the CLI, compare the directory with GitHub first.
+
+```sh
+node build/bin/github-pages.js ./dist --repo owner/site --dry-run
+```
+
+Review the target and counts. Remove `--dry-run` to publish. Each run
+reads the current branch again, so a preview cannot lock in the result.
+Read access alone cannot establish whether a later write will be allowed.
 
 The publisher reads repository metadata and refuses to target the default
 branch. If `gh-pages` is missing, it verifies that it can read the default
@@ -69,9 +77,71 @@ multiple positional sources before connecting. Invalid arguments produce a nonze
 and a message on stderr. An explicit malformed `--repo` or `parseConfig`
 repository option can no longer select the repository in package.json.
 
-Preview is unavailable in this build. The CLI rejects `--dry-run`.
+### Preview and CI output
 
-TypeScript declarations cover the constructor, `publish()`, `parseConfig`
+The v4 preview reads GitHub using GET requests and runs the publishing
+checks, including the deletion limit. It stops before uploading any blobs.
+A missing branch produces a creation plan. No branch or settings change.
+
+**`--diff` implies `--dry-run`.** Use it to list affected paths before the
+summary. It uses the same GitHub reads as the summary and never downloads
+file contents. Remove both preview flags when you want to publish.
+
+```sh
+node build/bin/github-pages.js ./dist --repo owner/site --dest docs --diff
+```
+
+```diff
++ docs/assets/logo.svg
+~ docs/index.html
+- docs/old.css
+```
+
+Paths are relative to the branch root and sorted within each group.
+A mode-only change also appears under `~`. Unchanged and skipped paths
+appear only in the counts. Terminal output escapes control characters.
+
+Use `--diff --json` or `await pages.preview({ diff: true })` to include
+a `diff` object with `added`, `changed` and `deleted` arrays of path strings.
+An unchanged preview returns three empty arrays. Ordinary previews omit
+`diff`. Treat filenames as visible in CI logs when enabling this option.
+
+Use `--json` for one result on stdout. For example, a first preview of
+one file under `docs` could produce this result.
+
+```sh
+node build/bin/github-pages.js ./dist --repo owner/site --dest docs --dry-run --json
+```
+
+```json
+{
+  "repository": "owner/site",
+  "ref": "refs/heads/gh-pages",
+  "destinations": ["docs"],
+  "counts": { "added": 1, "changed": 0, "deleted": 0, "unchanged": 0, "skipped": 0 },
+  "liveVerified": false,
+  "status": "preview",
+  "action": "create",
+  "baseSha": null
+}
+```
+
+- `destinations` uses `/` for the branch root. Counts cover all mappings.
+  Changed paths include mode changes. Renames count as additions and
+  deletions within managed directories. Skipped paths are remote files
+  preserved outside cleanup, including protected root metadata.
+- A preview reports `action` as `create`, `update` or `unchanged`. Its
+  `baseSha` is the current tip or `null` for a missing branch.
+- A publish reports `status` as `created`, `updated` or `unchanged` and
+  the resulting tip in `object.sha`. A no-op also sets `unchanged: true`.
+  The publisher never checks the live site, so `liveVerified` stays false.
+- Success, including no changes, exits 0. Failure exits 1 with an empty
+  stdout and diagnostics on stderr. Check the exit code before parsing.
+  Use `--debug` for stage names on stderr. It omits headers, payloads,
+  local paths and commit metadata. Keep credentials out of target names.
+
+
+TypeScript declarations cover the constructor, `preview()`, `publish()`, `parseConfig`
 and `objectMerge`. Code that called the old instance helpers for authentication,
 file reads, Git objects or ref updates directly must move to `publish()`.
 The internal request and file listing methods have also changed.
@@ -223,8 +293,18 @@ async function publishSite() {
 }
 ```
 
-Calling `publishSite()` publishes the directory. In v4 it resolves to
-`{ ref, object: { sha } }` with an additional `unchanged: true` for a no-op.
+Calling `publishSite()` writes to the branch. In v4, change the return line
+to `return pages.preview();` for a read-only comparison. These methods
+return promises of `GithubPages.Result` and `GithubPages.Preview`
+respectively, with the same fields as the CLI JSON results. The original
+`ref` and `object.sha` remain available on publish results.
+
+Pass `diff` only to `preview()`. A misplaced `dryRun` or `diff` setting or
+an argument to `publish()` is rejected to prevent accidental writes.
+Malformed explicit authors are rejected. Use `Name <user@example.org>`.
+The optional second constructor argument accepts a synchronous callback
+for stage names, for example `new GithubPages(config, stage => log(stage))`.
+The library itself produces no terminal output.
 The old client's `meta` field is gone. HTTP failures expose a numeric
 `error.code`. The parser also exposes `parseConfig.default` and
 `parseConfig.isValid(config)`. Treat resolved configurations as secrets.

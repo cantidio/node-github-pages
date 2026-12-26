@@ -94,7 +94,7 @@ checkout before injecting the token. Run this from that checkout with
 `PAGES_TOOLS` set as in the local installation.
 
 ```sh
-./node_modules/.bin/tsc --module nodenext --target es2022 --strict \
+./node_modules/.bin/tsc --ignoreConfig --module nodenext --target es2022 --strict \
   --typeRoots "$PWD/node_modules/@types" --types node "$PAGES_TOOLS/publish.mts"
 ```
 

@@ -69,11 +69,12 @@ try {
 
   cpSync('tests', join(cwd, 'tests'), { recursive: true });
   for (const file of ['publish.sh', 'publish.mts']) cpSync(join('examples', file), join(cwd, file));
-  // Compile against the installed declarations, then execute both import forms.
+  // Run from the checkout like the guide, resolving imports from the clean installation.
   execFileSync(
     process.execPath,
     [
       resolve('node_modules/typescript/bin/tsc'),
+      '--ignoreConfig',
       '--module',
       'nodenext',
       '--target',
@@ -83,10 +84,10 @@ try {
       resolve('node_modules/@types'),
       '--types',
       'node',
-      'publish.mts',
-      'tests/consumer/imports.mts',
+      join(cwd, 'publish.mts'),
+      join(cwd, 'tests/consumer/imports.mts'),
     ],
-    { cwd, stdio: 'inherit' }
+    { stdio: 'inherit' }
   );
   run('tests/consumer/imports.mjs');
   execFileSync(process.execPath, ['--test', 'tests/*-test.js', 'tests/consumer/examples.js'], {

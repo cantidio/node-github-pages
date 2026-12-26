@@ -1,0 +1,38 @@
+// Use a dedicated job whose pipeline definition comes only from protected main.
+pipeline {
+  agent none
+  options {
+    skipDefaultCheckout()
+    disableConcurrentBuilds()
+  }
+  stages {
+    stage('Build') {
+      agent { label 'node-builder' }
+      steps {
+        deleteDir()
+        checkout scm
+        sh 'npm ci && npm run build && test -f dist/index.html'
+        stash name: 'site', includes: 'dist/**', useDefaultExcludes: false
+      }
+    }
+    stage('Publish') {
+      agent { label 'trusted-pages' }
+      environment {
+        PAGES_TOOLS = '/opt/pages'
+        PAGES_REPO = 'owner/site'
+      }
+      steps {
+        deleteDir()
+        unstash 'site'
+        withCredentials([string(credentialsId: 'pages-write', variable: 'GH_TOKEN')]) {
+          sh '''
+            set +x
+            set -e
+            sh /opt/pages/publish.sh preview
+            sh /opt/pages/publish.sh publish
+          '''
+        }
+      }
+    }
+  }
+}

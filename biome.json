@@ -3,6 +3,7 @@
     "includes": [
       "tests/**",
       "scripts/**",
+      "examples/*.mts",
       "biome.json",
       "package.json",
       "tsconfig.json",

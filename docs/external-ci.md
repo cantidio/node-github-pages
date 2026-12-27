@@ -21,9 +21,8 @@ it at `/opt/pages` on the deploy agent, separate from the workspace.
 Rebuild dependencies there **before** injecting the token.
 
 ```sh
-set -e
-cd /opt/pages
-npm ci --ignore-scripts --no-audit --no-fund
+cd /opt/pages &&
+  npm ci --ignore-scripts --no-audit --no-fund
 ```
 
 Make this installation read-only to jobs. Do not take the publisher,
@@ -38,15 +37,15 @@ already injected into this job, run these commands.
 
 ```sh
 set +x
-set -eu
-export PAGES_TOOLS=/opt/pages PAGES_REPO=owner/site
-sh /opt/pages/publish.sh preview
-sh /opt/pages/publish.sh publish
+export PAGES_TOOLS=/opt/pages PAGES_REPO=owner/site &&
+  sh /opt/pages/publish.sh preview &&
+  sh /opt/pages/publish.sh publish
 ```
 
 Preview is read-only. Publish compares again. Each invocation returns
-one JSON result on stdout. Treat `unchanged` as success. A failed command
-stops the job. For approval between steps, keep the exact artifact and
+one JSON result on stdout. Treat `unchanged` as success. A failed preview
+skips the write. Propagate the command chain’s exit status to the job.
+For approval between steps, keep the exact artifact and
 check it is still current when approved. Verify the reported SHA against
 [the live deployment](publishing.md#first-deployment).
 
@@ -103,5 +102,5 @@ checkout before injecting the token. Run this from that checkout with
 
 From the artifact workspace with `GH_TOKEN` and `PAGES_REPO` set, run
 `node "$PAGES_TOOLS/publish.mjs" preview`. Use `publish` in place of
-`preview` for a write. The program prints paths during preview and the
+`preview` for a write. The program prints the full preview as JSON and the
 branch result on success. It sets a failing exit code on error.

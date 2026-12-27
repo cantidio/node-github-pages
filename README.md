@@ -23,24 +23,25 @@ If 4.0.0 is not yet available on npm, use the
 instead. Never substitute an older version.
 
 ```sh
-set -e
-PAGES_TOOLS="$(mktemp -d)"
-export PAGES_TOOLS
-npm install --prefix "$PAGES_TOOLS" --save-exact --ignore-scripts --no-audit --no-fund github-pages@4.0.0
-export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages"
-"$PAGES" --version
+PAGES_TOOLS="$(mktemp -d)" &&
+  export PAGES_TOOLS &&
+  npm install --prefix "$PAGES_TOOLS" --save-exact --ignore-scripts --no-audit --no-fund github-pages@4.0.0 &&
+  export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages" &&
+  "$PAGES" --version
 ```
 
 Change to the directory containing `dist/`. Replace `owner/site` with
 your repository. [Create a repository-scoped token](docs/publishing.md#credentials)
-and inject `GH_TOKEN` through a secret manager or use this hidden Bash prompt.
+and inject `GH_TOKEN` through a secret manager or use this hidden prompt in Bash or zsh.
 
 ```bash
 set +x
-read -r -s -p 'GitHub token: ' GH_TOKEN
-echo
-export GH_TOKEN
-"$PAGES" ./dist --repo owner/site --diff
+printf 'GitHub token: ' &&
+  IFS= read -r -s GH_TOKEN &&
+  printf '\n' &&
+  [ -n "$GH_TOKEN" ] &&
+  export GH_TOKEN &&
+  "$PAGES" ./dist --repo owner/site --diff
 ```
 
 Check the repository, branch and paths. The next command **writes**.
@@ -65,10 +66,9 @@ from the matching source revision into `$PAGES_TOOLS` first. Each command
 prints one JSON result.
 
 ```sh
-set -e
-export PAGES_REPO=owner/site
-sh "$PAGES_TOOLS/publish.sh" preview
-sh "$PAGES_TOOLS/publish.sh" publish
+export PAGES_REPO=owner/site &&
+  sh "$PAGES_TOOLS/publish.sh" preview &&
+  sh "$PAGES_TOOLS/publish.sh" publish
 ```
 
 See the [external CI guide](docs/external-ci.md) for

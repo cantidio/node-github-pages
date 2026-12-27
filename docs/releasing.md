@@ -11,19 +11,18 @@ directory without publishing it. Continue with the [local preview](../README.md#
 after verifying the installed version.
 
 ```sh
-set -e
-npm ci --ignore-scripts --no-audit --no-fund
-PAGES_TOOLS="$(mktemp -d)"
-export PAGES_TOOLS
-npm pack --pack-destination "$PAGES_TOOLS"
-cp examples/publish.sh examples/publish.mts "$PAGES_TOOLS/"
-(
-  cd "$PAGES_TOOLS" || exit 1
-  printf '%s\n' '{"private":true}' > package.json
-  npm install --ignore-scripts --no-audit --no-fund ./github-pages-4.0.0.tgz
-)
-export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages"
-"$PAGES" --version
+npm ci --ignore-scripts --no-audit --no-fund &&
+  PAGES_TOOLS="$(mktemp -d)" &&
+  export PAGES_TOOLS &&
+  npm pack --pack-destination "$PAGES_TOOLS" &&
+  cp examples/publish.sh examples/publish.mts "$PAGES_TOOLS/" &&
+  (
+    cd "$PAGES_TOOLS" &&
+      printf '%s\n' '{"private":true}' > package.json &&
+      npm install --ignore-scripts --no-audit --no-fund ./github-pages-4.0.0.tgz
+  ) &&
+  export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages" &&
+  "$PAGES" --version
 ```
 
 ## Before approval

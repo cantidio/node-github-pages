@@ -52,7 +52,9 @@ test('compiled consumer previews, publishes and propagates denied access', async
   const initial = initialReplies();
   const { run, requests } = await workspace(t, [...initial.slice(0, 3), ...initial, 403]);
   const example = resolve('publish.mjs');
-  assert.match(await run(process.execPath, [example]), /create.*guide\/index.html/);
+  const preview = JSON.parse(await run(process.execPath, [example]));
+  assert.equal(preview.action, 'create');
+  assert.deepEqual(preview.diff.added, ['guide/index.html']);
   assert.ok(requests.every((r) => r.method === 'GET'));
   assert.match(await run(process.execPath, [example, 'publish']), /created refs\/heads\/gh-pages/);
   assert.equal(requests.at(-3).body.tree[0].path, 'guide/index.html');
@@ -60,6 +62,32 @@ test('compiled consumer previews, publishes and propagates denied access', async
     code: 1,
     stderr: 'GitHub HTTP 403\n',
   });
+});
+
+test('compiled preview keeps every path in large diffs', async (t) => {
+  const { run, dist, requests } = await workspace(t, initialReplies().slice(0, 3));
+  const paths = Array.from({ length: 105 }, (_, i) => `asset-${i}.css`);
+  for (const path of paths) writeFileSync(join(dist, path), 'body {}');
+  const result = JSON.parse(await run(process.execPath, [resolve('publish.mjs')]));
+  assert.deepEqual(
+    result.diff.added,
+    [...paths, 'index.html'].map((path) => `guide/${path}`).sort()
+  );
+  assert.ok(requests.every((r) => r.method === 'GET'));
+});
+
+test('compiled consumer warns about ambiguous writes without dumping errors', async (t) => {
+  const replies = initialReplies();
+  replies[replies.length - 1] = 'disconnect';
+  const { run, requests } = await workspace(t, replies);
+  await assert.rejects(run(process.execPath, [resolve('publish.mjs'), 'publish']), (error) => {
+    assert.equal(error.code, 1);
+    assert.match(error.stderr, /Check the branch before retrying/);
+    assert.doesNotMatch(error.stderr, /fixture-token|private-input|Error:|at .*\.mjs/);
+    return true;
+  });
+  assert.equal(requests.length, replies.length);
+  assert.equal(requests.at(-1).method, 'POST');
 });
 
 test('prebuilt project retains binary assets and sibling sections through a scoped update', {

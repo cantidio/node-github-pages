@@ -11,6 +11,8 @@ when an external build produces the site or you need committed history.
 2. Copy [native-pages.yml](../examples/native-pages.yml) into the consumer's
    `.github/workflows/`. The example assumes a lockfile and `npm run build`
    producing `dist/index.html`. Configure asset URLs for the project path.
+   The upload includes hidden paths such as `.well-known/`. Review the
+   generated directory for secrets, including `.env` files, before deployment.
 3. A push to `main` starts the workflow, including a merge or a direct
    push. The build can read the repository. Only the deployment job gets
    Pages and OIDC write permissions. It consumes the uploaded artifact

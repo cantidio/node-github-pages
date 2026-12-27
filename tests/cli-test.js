@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { mkdirSync, writeFileSync } = require('node:fs');
-const { join } = require('node:path');
+const { dirname, join } = require('node:path');
 const { test } = require('node:test');
 const {
   ids,
@@ -51,7 +51,7 @@ test('help and version exit zero, missing credentials report an error on stderr 
   assert.match(help.stdout, /-r, --repo/);
   const version = await run(t, ['--version']);
   assert.equal(version.code, 0);
-  assert.equal(version.stdout.trim(), '3.0.2');
+  assert.equal(version.stdout.trim(), require(join(dirname(cli), '../../package.json')).version);
   const { host, requests } = await github(t, []);
   const missing = await run(t, ['./dist', '--repo', 'owner/site', ...host], {
     GITHUB_TOKEN: 'ignored-by-v3',

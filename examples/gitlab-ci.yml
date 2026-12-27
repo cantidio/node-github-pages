@@ -1,0 +1,31 @@
+stages: [build, deploy]
+
+build_site:
+  stage: build
+  image: node:24-bookworm-slim
+  script:
+    - npm ci
+    - npm run build
+    - test -f dist/index.html
+  artifacts:
+    paths: [dist/]
+
+publish_site:
+  stage: deploy
+  tags: [trusted-pages]
+  needs:
+    - job: build_site
+      artifacts: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+  variables:
+    GIT_STRATEGY: empty
+    PAGES_TOOLS: /opt/pages
+    PAGES_REPO: owner/site
+  environment:
+    name: pages-production
+  resource_group: owner-site-gh-pages
+  script:
+    - set +x
+    - sh /opt/pages/publish.sh preview
+    - sh /opt/pages/publish.sh publish

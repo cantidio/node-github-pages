@@ -1,6 +1,6 @@
 {
   "name": "github-pages",
-  "version": "3.0.2",
+  "version": "4.0.0",
   "description": "Publishes your github pages using the github API",
   "main": "build/lib/index.js",
   "types": "build/lib/github-pages.d.ts",

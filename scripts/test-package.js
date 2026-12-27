@@ -54,6 +54,8 @@ try {
     '--no-fund',
     `./${pack.filename}`
   );
+  // Rehearse rebuilding the deployment tool directory from the generated lock.
+  run(npm, 'ci', '--ignore-scripts', '--prefer-offline', '--no-audit', '--no-fund');
   const deps = JSON.parse(run(npm, 'ls', '--all', '--json', 'ls-all', 'tree-flatten'));
   const scanner = deps.dependencies['github-pages'].dependencies['ls-all'];
   assert.match(scanner.version, /^2\./);
@@ -66,22 +68,29 @@ try {
   assert.equal(run(npm, 'run', '--silent', 'pages', '--', '--version').trim(), pkg.version);
 
   cpSync('tests', join(cwd, 'tests'), { recursive: true });
-  // Compile against the installed declarations, then execute both import forms.
+  for (const file of ['publish.sh', 'publish.mts']) cpSync(join('examples', file), join(cwd, file));
+  // Run from the checkout like the guide, resolving imports from the clean installation.
   execFileSync(
     process.execPath,
     [
       resolve('node_modules/typescript/bin/tsc'),
+      '--ignoreConfig',
       '--module',
       'nodenext',
       '--target',
       'es2022',
       '--strict',
-      'tests/consumer/imports.mts',
+      '--typeRoots',
+      resolve('node_modules/@types'),
+      '--types',
+      'node',
+      join(cwd, 'publish.mts'),
+      join(cwd, 'tests/consumer/imports.mts'),
     ],
-    { cwd, stdio: 'inherit' }
+    { stdio: 'inherit' }
   );
   run('tests/consumer/imports.mjs');
-  execFileSync(process.execPath, ['--test', 'tests/*-test.js'], {
+  execFileSync(process.execPath, ['--test', 'tests/*-test.js', 'tests/consumer/examples.js'], {
     cwd,
     env: { ...process.env, TEST_INSTALLED: '1' },
     stdio: 'inherit',

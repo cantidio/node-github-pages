@@ -7,11 +7,9 @@ Publish a prebuilt directory to a GitHub Pages branch from your terminal,
 an external CI runner or Node.js. The tool uses the GitHub API directly.
 Your build directory needs no Git installation, checkout or package.json.
 
-**This branch contains unreleased v4 code.** The registry release 3.0.2
-ignores unknown flags and can replace the entire branch even with
-`--dry-run`, `--diff` or `--dest`. The local build still reports 3.0.2.
-Use the reviewed archive below and confirm that help lists `--diff`.
-See [migration from v3](docs/migration.md) before switching.
+**Use version 4.0.0 for these examples.** Version 3.0.2 ignores unknown
+flags and can replace the entire branch even with `--dry-run`, `--diff` or
+`--dest`. See [migration from v3](docs/migration.md) before switching.
 
 ## Publish a local folder
 
@@ -19,24 +17,18 @@ Start with Node.js 22 or newer, a trusted `dist/` containing `index.html`
 and an initialized GitHub repository. Use a dedicated publishing branch.
 Generated files may be public even when the source is private.
 
-From a clean checkout of this branch, prepare a separate installation
-once. The commands below use a POSIX shell. The machine that publishes
-can instead receive the reviewed archive from your build server.
+Install the pinned package outside your site using a POSIX shell.
+If 4.0.0 is not yet available on npm, use the
+[local archive instructions](docs/releasing.md#test-the-local-archive)
+instead. Never substitute an older version.
 
 ```sh
 set -e
-npm ci --ignore-scripts --no-audit --no-fund
 PAGES_TOOLS="$(mktemp -d)"
 export PAGES_TOOLS
-npm pack --pack-destination "$PAGES_TOOLS"
-cp examples/publish.sh examples/publish.mts "$PAGES_TOOLS/"
-(
-  cd "$PAGES_TOOLS" || exit 1
-  printf '%s\n' '{"private":true}' > package.json
-  npm install --ignore-scripts --no-audit --no-fund ./github-pages-*.tgz
-)
+npm install --prefix "$PAGES_TOOLS" --save-exact --ignore-scripts --no-audit --no-fund github-pages@4.0.0
 export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages"
-"$PAGES" --help
+"$PAGES" --version
 ```
 
 Change to the directory containing `dist/`. Replace `owner/site` with
@@ -68,7 +60,9 @@ unchanged reruns, credentials and targeted updates.
 
 Build without deployment credentials. Transfer only `dist/` to a protected
 job with Node and a locked publisher installation. The following example
-manages `guide/` on `gh-pages`. Each command prints one JSON result.
+manages `guide/` on `gh-pages`. Copy [publish.sh](examples/publish.sh)
+from the matching source revision into `$PAGES_TOOLS` first. Each command
+prints one JSON result.
 
 ```sh
 set -e
@@ -84,7 +78,7 @@ The job needs neither Git nor a checkout.
 ## Node API
 
 Run the CommonJS example from a file in the tool directory, or install
-the same archive in your application. Use a working directory containing
+the pinned package in your application. Use a working directory containing
 `dist/`. The constructor expects a complete configuration. Use `parseConfig` to merge
 the defaults, package settings and explicit options. It returns `null` when
 required fields are missing.
@@ -222,7 +216,7 @@ For a dedicated site, `--clean-root` removes unmatched paths anywhere on
 the branch except root `CNAME` and `.nojekyll`. Include either file in the
 build to update it.
 
-These examples use the development build and write to GitHub. Choose one
+These examples use v4 and write to GitHub. Choose one
 command for your deployment.
 
 ```sh

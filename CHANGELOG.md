@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — v4
+## 4.0.0 — 2026-12-26
 
 [Migration guide](docs/migration.md) · [Publishing guide](docs/publishing.md)
 

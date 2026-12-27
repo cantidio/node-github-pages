@@ -1,7 +1,30 @@
 # Maintainer release checklist
 
 The repository CI is read-only. Neither a green build nor a merged
-documentation change authorizes a registry release.
+version change authorizes a registry release.
+
+## Test the local archive
+
+Run from a clean checkout of the release revision before the package is
+available on npm. This installs the reviewed tarball in a separate tool
+directory without publishing it. Continue with the [local preview](../README.md#publish-a-local-folder)
+after verifying the installed version.
+
+```sh
+set -e
+npm ci --ignore-scripts --no-audit --no-fund
+PAGES_TOOLS="$(mktemp -d)"
+export PAGES_TOOLS
+npm pack --pack-destination "$PAGES_TOOLS"
+cp examples/publish.sh examples/publish.mts "$PAGES_TOOLS/"
+(
+  cd "$PAGES_TOOLS" || exit 1
+  printf '%s\n' '{"private":true}' > package.json
+  npm install --ignore-scripts --no-audit --no-fund ./github-pages-4.0.0.tgz
+)
+export PAGES="$PAGES_TOOLS/node_modules/.bin/github-pages"
+"$PAGES" --version
+```
 
 ## Before approval
 
@@ -39,10 +62,10 @@ repository without the target branch for the creation test.
 
 ## Release decision
 
-After explicit version approval, update the manifest and lockfile
-together, date the changelog and replace the unreleased archive instructions
-with the approved pinned installation. Repeat the checks on the final
-revision. Obtain separate authorization for tags and npm publication.
+Before merging, check that the manifest, lockfile, changelog and pinned
+installation agree on the approved version. After merging, repeat the
+checks on the exact release revision and pack from that clean checkout.
+Obtain separate authorization for tags and npm publication.
 Verify registry integrity, install the released version in a clean project
 and test the CLI before announcing availability.
 

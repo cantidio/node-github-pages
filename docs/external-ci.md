@@ -10,10 +10,13 @@ later and a POSIX shell. No checkout, Git or site manifest is required.
 
 ## Prepare the trusted runner
 
-Use the [local installation](../README.md#publish-a-local-folder) once in
-a trusted build environment without deployment credentials. Retain the
-reviewed tarball, package.json, generated package-lock.json and publish.sh
-together. Pin that bundle by checksum or immutable image digest. Provision
+Follow the [pinned installation](../README.md#publish-a-local-folder) in
+a trusted environment without deployment credentials. Copy `publish.sh`
+and `publish.mts` from the matching source revision into the tool directory.
+Keep package.json, package-lock.json and the scripts together. For a
+[local archive installation](releasing.md#test-the-local-archive), also
+retain the tarball referenced by the lockfile. Pin that bundle by checksum
+or immutable image digest. Provision
 it at `/opt/pages` on the deploy agent, separate from the workspace.
 Rebuild dependencies there **before** injecting the token.
 

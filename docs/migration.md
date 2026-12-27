@@ -1,11 +1,11 @@
 # Moving from 3.0.2 to v4
 
-**Never test v4 flags on the registry release 3.0.2.** It ignores unknown
-options and can publish immediately. Use the [reviewed development
-archive](../README.md#publish-a-local-folder) in a separate directory.
+**Never test v4 flags on version 3.0.2.** It ignores unknown
+options and can publish immediately. Use the [pinned v4
+installation](../README.md#publish-a-local-folder) in a separate directory.
 Keep the previous deployed SHA and the complete build for rollback.
 
-| Area | 3.0.2 | v4 development build |
+| Area | 3.0.2 | 4.0.0 |
 | --- | --- | --- |
 | Runtime | Legacy JavaScript client | Node 22+, native fetch, TypeScript declarations |
 | CLI | Unknown arguments can be ignored | Invalid flags, duplicate single options and malformed explicit targets fail |
@@ -21,7 +21,7 @@ Keep the previous deployed SHA and the complete build for rollback.
 
 ## Switch a job
 
-1. Pin the reviewed archive and lockfile. Remove credentials and custom
+1. Pin `github-pages@4.0.0` and keep the lockfile. Remove credentials and custom
    endpoints from package.json. Replace links with real build outputs.
    Keep the existing npm import, `new GithubPages(config)`,
    `parseConfig` and `objectMerge`. Pass valid `Name <email>` authors.

@@ -1,6 +1,8 @@
 import process from 'node:process';
 import GithubPages from 'github-pages';
 
+let writing = false;
+
 async function run(): Promise<GithubPages.Preview | GithubPages.Result> {
   const [mode = 'preview', ...extra] = process.argv.slice(2);
   const repo = process.env.PAGES_REPO;
@@ -16,7 +18,9 @@ async function run(): Promise<GithubPages.Preview | GithubPages.Result> {
     './dist'
   );
   if (!config) throw new Error('Invalid publishing configuration.');
-  const pages = new GithubPages(config);
+  const pages = new GithubPages(config, (stage) => {
+    writing = stage !== 'scan' && stage !== 'compare';
+  });
   return mode === 'preview' ? pages.preview({ diff: true }) : pages.publish();
 }
 
@@ -30,15 +34,18 @@ try {
 } catch (error) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   // Never print arbitrary exception text, which may contain private paths or credentials.
-  if (typeof code === 'number') {
-    console.error(`GitHub HTTP ${code}`);
-  } else if (
-    error instanceof Error &&
-    /^GitHub (request timed out|connection failed)\./.test(error.message)
-  ) {
+  const message = error instanceof Error ? error.message : '';
+  const limit = /^Deletion limit exceeded \((\d+) planned, (\d+) allowed\)\./.exec(message);
+  if (limit) {
     console.error(
-      'GitHub request timed out or lost its connection. Check the branch before retrying.'
+      `Deletion limit exceeded (${limit[1]} planned, ${limit[2]} allowed). Check the build and destination before raising maxDelete.`
     );
+  } else if (typeof code === 'number') {
+    const hint = writing && code >= 500 && code < 600 ? '. Check the branch before retrying.' : '';
+    console.error(`GitHub HTTP ${code}${hint}`);
+  } else if (/^GitHub (request timed out|connection failed)\./.test(message)) {
+    const hint = writing ? ' Check the branch before retrying.' : '';
+    console.error(`GitHub request timed out or lost its connection.${hint}`);
   } else {
     console.error(
       'Check the build and publishing configuration. After a failed write, verify the branch before retrying.'

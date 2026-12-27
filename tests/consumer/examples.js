@@ -90,6 +90,43 @@ test('compiled consumer warns about ambiguous writes without dumping errors', as
   assert.equal(requests.at(-1).method, 'POST');
 });
 
+test('compiled consumer distinguishes a failed ref update from a failed read', async (t) => {
+  const replies = publishReplies();
+  replies[replies.length - 1] = 502;
+  const { run, requests } = await workspace(t, [...replies, 502, 502]);
+  const example = resolve('publish.mjs');
+  await assert.rejects(run(process.execPath, [example, 'publish']), {
+    code: 1,
+    stdout: '',
+    stderr: 'GitHub HTTP 502. Check the branch before retrying.\n',
+  });
+  assert.equal(requests.length, replies.length);
+  assert.equal(requests.at(-1).method, 'PATCH');
+  await assert.rejects(run(process.execPath, [example, 'preview']), {
+    code: 1,
+    stdout: '',
+    stderr: 'GitHub HTTP 502\n',
+  });
+});
+
+test('compiled consumer reports planned and permitted deletions before any writes', async (t) => {
+  const stale = Array.from({ length: 101 }, (_, i) => ({
+    path: `guide/private-${i}`,
+    mode: '100644',
+    type: 'blob',
+    sha: blobId('old'),
+  }));
+  const { run, requests } = await workspace(t, publishReplies(1, stale));
+  await assert.rejects(run(process.execPath, [resolve('publish.mjs'), 'publish']), {
+    code: 1,
+    stdout: '',
+    stderr:
+      'Deletion limit exceeded (101 planned, 100 allowed). Check the build and destination before raising maxDelete.\n',
+  });
+  assert.equal(requests.length, 4);
+  assert.ok(requests.every((r) => r.method === 'GET'));
+});
+
 test('prebuilt project retains binary assets and sibling sections through a scoped update', {
   skip: process.platform === 'win32',
 }, async (t) => {
